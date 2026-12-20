@@ -1,10 +1,50 @@
 """Check the reviewed proofs and replay their production adapters."""
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+
+EXTRA_TOOL_DIRS = (
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/usr/local/go/bin",
+    str(Path.home() / ".local/bin"),
+    str(Path.home() / ".cargo/bin"),
+    str(Path.home() / ".pyenv/shims"),
+)
+
+
+def _ensure_tool_path() -> None:
+    parts = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    prefix = [d for d in EXTRA_TOOL_DIRS if d not in parts and Path(d).is_dir()]
+    os.environ["PATH"] = os.pathsep.join([*prefix, *parts])
+
+
+def _resolve_tool(name: str) -> str:
+    found = shutil.which(name)
+    if found:
+        return found
+    search_path = os.pathsep.join([os.environ.get("PATH", ""), *EXTRA_TOOL_DIRS])
+    return shutil.which(name, path=search_path) or name
+
+
+def _resolve_python() -> str:
+    if sys.version_info >= (3, 10):
+        return sys.executable
+    for d in EXTRA_TOOL_DIRS:
+        candidate = Path(d) / "python3"
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            probe = subprocess.run(
+                [str(candidate), "-c", "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)"],
+                capture_output=True,
+            )
+            if probe.returncode == 0:
+                return str(candidate)
+    return sys.executable
 
 ROOT = Path(__file__).resolve().parents[1]
 DESIGN = ROOT / "verification/design"
@@ -62,6 +102,7 @@ def frozen_vectors():
 
 
 def main():
+    _ensure_tool_path()
     access = ROOT / "verification/access"
     controls = ["authenticated", "authorized_scope", "requires_owner", "owner_matches", "target_allowed"]
     rows = checked_vectors(access, ACCESS_RECEIPT, controls, 12, 32)
@@ -88,9 +129,9 @@ def main():
                 or {m["id"] for m in manifest["mutants"]} != required):
             raise ValueError(f"{language} mutation coverage regressed")
         print(f"{language}: {len(vectors)} cases matched, {len(killed)} mutants killed")
-    subprocess.run(["go", "test", "./..."], cwd=ROOT, check=True)
-    run_suite(ROOT, "server", [sys.executable])
-    run_suite(ROOT / "mcp_bridge", "mcp", ["uv", "run", "--frozen", "python"])
+    subprocess.run([_resolve_tool("go"), "test", "./..."], cwd=ROOT, check=True)
+    run_suite(ROOT, "server", [_resolve_python()])
+    run_suite(ROOT / "mcp_bridge", "mcp", [_resolve_tool("uv"), "run", "--frozen", "python"])
 
 
 def run_suite(folder, target, command):
