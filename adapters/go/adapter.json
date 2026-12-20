@@ -1,0 +1,10 @@
+{
+  "output_bits": true,
+  "source": "main.go",
+  "language": "go",
+  "mutants": [
+    {"id":"skip-oracle","old":"mask&15 == 15","new":"mask&11 == 11","case":11},
+    {"id":"skip-real","old":"mask&240 == 240","new":"mask&208 == 208","case":223},
+    {"id":"skip-replay","old":"mask&240 == 240","new":"mask&176 == 176","case":191}
+  ]
+}

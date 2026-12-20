@@ -1,0 +1,188 @@
+import fcntl
+import json
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+from . import auth, engine
+from .spool import Spool
+
+STATE = Path(os.environ.get("RATTLE_STATE", str(Path.home() / ".local/state/rattle-server")))
+LOCK = STATE / "worker.lock"
+VERSION = 1
+
+
+def design_for(db, req):
+    if req["op"] in ("verify", "audit"):
+        job = db.get(req["design"])
+        if job["request"].get("owner", "operator") != req.get("owner", "operator"):
+            raise ValueError("denied")
+        if job["state"] != "succeeded" or job["request"]["op"] != "predesign":
+            raise ValueError("design not ready")
+        engine.check_design(req, job["result"])
+        return job["result"]
+
+
+def handle(db, msg, principal=None):
+    if principal is None:
+        principal = auth.Principal("operator", {"*"}, {"*"})
+    if (not isinstance(msg, dict) or type(msg.get("v")) is not int or msg["v"] != VERSION
+            or any(type(v) is not str for k, v in msg.items() if k != "v")):
+        raise ValueError("expected v1 request")
+    op = msg.get("op")
+    keys = {"predesign": {"target"}, "verify": {"target", "design", "adapter"},
+            "doctor": set(), "targets": set(), "status": {"id"},
+            "result": {"id"}, "cancel": {"id"}}
+    keys.update(audit=keys["verify"], jobs=set(), capabilities=set(), version=set(), upstream_status=set())
+    if op not in keys or set(msg) != keys[op] | {"v", "op"}:
+        raise ValueError("unknown operation or invalid fields")
+    principal.require(op, msg.get("target"))
+    if op == "capabilities":
+        return dict(operations=sorted(k for k in keys if "*" in principal.scopes or k in principal.scopes),
+                    max_request_bytes=16384, max_active=32, timeout_seconds=1200,
+                    policy="registered implementations only", protocol=VERSION)
+    if op in ("version", "upstream_status"):
+        from . import upstream
+        return upstream.version() if op == "version" else upstream.status(STATE)
+    if op == "jobs":
+        return {"jobs": db.history(principal.owner, principal.targets)}
+    if op == "doctor":
+        with LOCK.open("a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return {"worker": "running"}
+            return {"worker": "offline"}
+    if op == "targets":
+        return {k: list(t["adapters"]) for k, t in engine.targets().items()
+                if "*" in principal.targets or k in principal.targets}
+    if op in ("predesign", "verify", "audit"):
+        req = dict(msg, owner=principal.owner, **engine.identity(msg))
+        design_for(db, req)
+        return {"id": db.submit(req)}
+    job = db.get(msg["id"])
+    principal.require(op, job["request"]["target"], job["request"].get("owner", "operator"))
+    if op == "cancel":
+        return {"cancelled": db.cancel(msg["id"])}
+    if op == "status":
+        del job["result"]
+    return job
+
+
+def bounded(argv, payload, cancelled, timeout):
+    with tempfile.TemporaryFile() as inp, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        inp.write(json.dumps(payload).encode())
+        inp.seek(0)
+        deadline = time.monotonic() + timeout
+        p = subprocess.Popen(argv, stdin=inp, stdout=out, stderr=err, start_new_session=True)
+        try:
+            while p.poll() is None:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("execution timeout")
+                if cancelled():
+                    raise ValueError("cancelled")
+                if max(out.tell(), err.tell()) > 8 << 20:
+                    raise ValueError("output exceeded limit")
+                time.sleep(.1)
+            if time.monotonic() >= deadline:
+                raise TimeoutError("execution timeout")
+            if err.tell() > 8 << 20:
+                raise ValueError("log too large")
+            if p.returncode:
+                err.seek(max(0, err.tell() - 1500))
+                raise ValueError(err.read(1500).decode(errors="replace") or "execution failed")
+            if out.tell() > 8 << 20:
+                raise ValueError("result too large")
+            out.seek(0)
+            return json.load(out)
+        finally:
+            # Give the engine time to unwind its adapter group and proof workspace.
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(p.pid, sig)
+                except ProcessLookupError:
+                    break
+                try:
+                    p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    continue
+            p.wait()
+
+
+def work(db):
+    signal.signal(signal.SIGTERM, engine.stop)
+    with LOCK.open("a") as f:
+        for attempt in range(20):
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if attempt == 19:
+                    raise
+                time.sleep(.05)
+        db.recover()
+        # Signal readiness from the actual unit with its own environment and spool.
+        address = os.environ.pop("NOTIFY_SOCKET", None)
+        if address:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notifier:
+                if address.startswith("@"):
+                    address = "\0" + address[1:]
+                notifier.sendto(b"READY=1", address)
+        while True:
+            job = db.claim()
+            if not job:
+                time.sleep(.5)
+                continue
+            key = job["id"], job["attempt"]
+            try:
+                req = job["request"]
+                result = bounded([sys.executable, "-B", engine.__file__],
+                                 [req, design_for(db, req)],
+                                 lambda: db.get(job["id"])["state"] != "running", 1200)
+                if req["op"] in ("verify", "audit"):
+                    design_for(db, req)
+                if not isinstance(result, dict):
+                    raise ValueError("invalid job result")
+                db.finish(*key, result=result)
+            except Exception as exc:
+                db.finish(*key, error=str(exc)[-1600:])
+
+
+def open_spool():
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return Spool(STATE / "jobs.db")
+
+
+def main():
+    os.umask(0o077)
+    gateway = sys.argv[1:] == ["--gateway"]
+    try:
+        if sys.argv[1:] == ["--worker"]:
+            work(open_spool())
+            return
+        if sys.argv[1:] and not gateway:
+            raise ValueError("expected --gateway, --worker or no arguments")
+        data = sys.stdin.buffer.read(16385)
+        if len(data) > 16384:
+            raise ValueError("one JSON request up to 16 KiB expected")
+        msg = json.loads(data)
+        if type(msg) is not dict:
+            raise ValueError("malformed request")
+        principal = auth.authenticate(STATE, msg.pop("key", None)) if gateway else None
+        db = None if msg.get("op") in ("version", "upstream_status") else open_spool()
+        reply = handle(db, msg, principal)
+        print(json.dumps({"v": VERSION, "ok": True, "data": reply}, allow_nan=False))
+    except (ValueError, KeyError, TypeError, OSError, RecursionError, sqlite3.Error) as exc:
+        if sys.argv[1:] == ["--worker"]:
+            print(f"worker failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        error = str(exc)
+        if gateway and error not in {"active job limit reached", "design not ready"}:
+            error = "request denied or invalid"
+        print(json.dumps({"v": VERSION, "ok": False, "error": error}))
+        sys.exit(1)

@@ -1,0 +1,51 @@
+---
+config:
+  theme: base
+  themeVariables:
+    fontFamily: "system-ui, sans-serif"
+    primaryColor: "#E5F3FF"
+    primaryTextColor: "#004F99"
+    primaryBorderColor: "#CEDBE5"
+    lineColor: "#8E8F90"
+    edgeLabelBackground: "#F5FAFF"
+  flowchart:
+    curve: stepAfter
+    htmlLabels: false
+---
+flowchart TD
+    requirements("Requirements<br/>State the expected behavior")
+    predesign("Predesign<br/>Write the Rattle specification")
+    proof("Formal proof<br/>Compare with the oracle")
+    freeze("Freeze the cases<br/>Save inputs and expected results")
+    tests("Test design<br/>Find a minimal failing sequence")
+    implementation("Implementation<br/>Write the production code")
+    focused("Focused tests<br/>Run against the real code")
+    register("Register the adapter<br/>Pin the reviewed revision")
+    audit("Audit<br/>Run replay and mutation tests")
+    verify("Verify<br/>Repeat both checks for a verdict")
+    results("Verification criteria<br/>All cases match and all mutants fail")
+    verdict("Verified?")
+    receipt("Verification receipt<br/>Record the hashes and results")
+    review("Team review<br/>Review application test results")
+    release("Release decision<br/>Decide whether to ship")
+
+    requirements --> predesign
+    predesign --> proof
+    proof -->|Fail| predesign
+    proof -->|Pass| freeze
+    freeze --> tests
+    tests --> implementation
+    implementation --> focused
+    focused -->|Fail| implementation
+    focused -->|Pass| register
+    register --> audit
+    audit --> verify
+    verify --> results
+    results --> verdict
+    verdict -->|No| implementation
+    verdict -->|Yes| receipt
+    receipt --> review
+    review --> release
+
+    classDef decision fill:#F5FAFF,stroke:#CEDBE5,stroke-dasharray:4 4,color:#004F99
+    class verdict decision

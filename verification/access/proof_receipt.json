@@ -1,0 +1,23 @@
+{
+  "cases": 32,
+  "inputs": {
+    "BUILD.bazel": "05f02da0b51a1eea488f8982424a4653b66d5fdf47b06fae051212e5dc3cb1b4",
+    "oracle.py": "2e7265a7ffe4344052a6ba832c53a3c72fae2136d9acb7f3c89fed37aa6e931b",
+    "proofs/Lib.antt": "b510b8cf4edabe0bf22d3006b57470800382f56961590e5572493810c38efc7d",
+    "prove.py": "46b24a8c8832b5cd1221e285653e393ce556e01b2e9996e3e13b14b5d3fa469e",
+    "src/main.rt": "1debab5bbd0dcedd3753fdaa8e50f7b851309c30faa0506d03993708e5cdbe13"
+  },
+  "negative_controls": [
+    "authenticated",
+    "authorized_scope",
+    "requires_owner",
+    "owner_matches",
+    "target_allowed"
+  ],
+  "oracle_passed": true,
+  "postconditions": 12,
+  "proof_escapes": 0,
+  "rattle_sha": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+  "result": "PROVED",
+  "vectors_sha256": "6a604b514e4f344d2846f35a8b3071791b90c619024cda3f9357ad0e02df84f8"
+}

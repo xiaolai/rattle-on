@@ -1,0 +1,183 @@
+"""Only operator-installed targets run. All identities refer to installed content."""
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    # The worker executes this file by absolute path from any directory.
+    sys.path.insert(0, str(ROOT))
+
+from adapters.python.policy import decide
+from rattle_server import replay
+
+
+def registry(private):
+    configs = json.loads((ROOT / "targets.json").read_text())
+    for path in sorted(private.glob("*/targets.json")):
+        entries = json.loads(path.read_text())
+        if not isinstance(entries, dict):
+            raise ValueError("invalid registry")
+        for name, cfg in entries.items():
+            if not isinstance(cfg, dict) or not isinstance(cfg.get("adapters"), dict):
+                raise ValueError("invalid registry entry")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
+                raise ValueError("invalid target name")
+            if name in configs:
+                raise ValueError("duplicate target")
+            def locate(rel):
+                src = (path.parent / rel).resolve(strict=True)
+                if not src.is_dir() or not src.is_relative_to(path.parent.resolve()):
+                    raise ValueError("target outside package")
+                return str(src)
+            cfg["design"] = locate(cfg["design"])
+            cfg["adapters"] = {k: locate(v) for k, v in cfg["adapters"].items()}
+            configs[name] = cfg
+    return configs
+
+
+def targets():
+    return registry(Path(os.getenv("RATTLE_REGISTRY", Path.home() / ".local/share/rattle-server/private")))
+
+
+RATTLE = Path(os.environ.get("RATTLE_ROOT") or Path.home() / ".local/opt/rattle-dev/upstream/rattle").resolve()
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def tree(directory):
+    entries = []
+    for p in sorted(directory.rglob("*")):
+        if "__pycache__" in p.relative_to(directory).parts:
+            continue
+        if p.is_symlink():
+            raise ValueError("unexpected symlink")
+        if p.is_file():
+            entries.append([str(p.relative_to(directory)), sha(p.read_bytes())])
+    if not entries:
+        raise ValueError("empty target")
+    return sha(json.dumps(entries).encode())
+
+
+def identity(req):
+    if req.get("op") not in ("predesign", "audit", "verify"):
+        raise ValueError("unknown operation")
+    cfg = targets().get(req.get("target"))
+    if cfg is None:
+        raise ValueError("unknown target")
+    if req["op"] != "predesign" and req.get("adapter") not in cfg["adapters"]:
+        raise ValueError("unknown adapter")
+    digest = {"design_hash": tree(ROOT / cfg["design"]), "controls": cfg["controls"]}
+    if req["op"] in ("verify", "audit"):
+        inventory = cfg.get("mutants")
+        ids = inventory.get(req["adapter"]) if isinstance(inventory, dict) else None
+        if (not isinstance(ids, list) or not ids
+                or not all(isinstance(name, str) and name.strip() for name in ids)
+                or len(set(ids)) != len(ids)):
+            raise ValueError("invalid mutant inventory")
+        digest["required_mutants"] = ids
+        digest["adapter_hash"] = tree(ROOT / cfg["adapters"][req["adapter"]])
+    return digest
+
+
+def check_design(req, design):
+    if (design["target"] != req["target"] or design["design_hash"] != req["design_hash"]
+            or design["verdict"] != "FROZEN"):
+        raise ValueError("design mismatch")
+    proof = design["proof"]
+    reference = ROOT / targets()[req["target"]]["design"] / "proof_receipt.json"
+    if proof != json.loads(reference.read_bytes()):
+        raise ValueError("fresh proof differs from reviewed receipt")
+    vectors = design["vectors"]
+    raw = (json.dumps(vectors, separators=(",", ":")) + "\n").encode()
+    if (not isinstance(vectors, list) or not vectors or type(proof["cases"]) is not int
+            or any(not isinstance(row, list) or len(row) < 2 for row in vectors)
+            or proof["cases"] != len(vectors)
+            or sha(raw) != proof["vectors_sha256"]):
+        raise ValueError("vector mismatch")
+    ids = req["controls"]
+    evidence = [proof["result"] == "PROVED",
+                type(proof["proof_escapes"]) is int and proof["proof_escapes"] == 0,
+                proof["oracle_passed"] is True,
+                isinstance(ids, list) and bool(ids) and all(type(i) is str and i for i in ids)
+                and len(set(ids)) == len(ids) and proof["negative_controls"] == ids]
+    mask = sum(1 << i for i, present in enumerate(evidence) if present)
+    if not decide(mask)[0]:
+        raise ValueError("incomplete proof evidence")
+    return mask
+
+
+def check_toolchain():
+    pin = os.getenv("RATTLE_COMPILER_PIN")
+    if pin:
+        entries = Path(pin).read_text().strip().splitlines()
+        if len(entries) != 1 or not re.fullmatch(r"[0-9a-f]{64}(?:  build/rattle)?", entries[0]):
+            raise ValueError("invalid compiler pin")
+        expected = entries[0][:64]
+        if sha((RATTLE / "build/rattle").read_bytes()) != expected:
+            raise ValueError("compiler drift")
+        if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"], cwd=RATTLE):
+            raise ValueError("dirty prover checkout")
+
+
+def execute(req, design, tmp):
+    if req["op"] not in {"verify", "predesign", "audit"}:
+        raise ValueError("unknown operation")
+    if not identity(req).items() <= req.items():
+        raise ValueError("installed inputs changed")
+    cfg = targets()[req["target"]]
+    if req["op"] == "predesign":
+        check_toolchain()
+        src = shutil.copytree(ROOT / cfg["design"], tmp / "src", ignore=shutil.ignore_patterns("__pycache__"))
+        if tree(src) != req["design_hash"]:
+            raise ValueError("design drift")
+        out = tmp / "out"
+        subprocess.run([sys.executable, "-B", src / "prove.py", "--rattle-root", RATTLE,
+                        "--out-dir", out], check=True, cwd=src, stdout=sys.stderr)
+        result = dict(target=req["target"], design_hash=req["design_hash"], verdict="FROZEN",
+                      proof=json.loads((out / "proof_receipt.json").read_bytes()),
+                      vectors=json.loads((out / "vectors.json").read_bytes()),
+                      atlas=(src / "atlas/README.md").read_text())
+        check_design(req, result)
+    else:
+        mask = check_design(req, design)
+        src = shutil.copytree(ROOT / cfg["adapters"][req["adapter"]], tmp / "impl", ignore=shutil.ignore_patterns("__pycache__"))
+        if tree(src) != req["adapter_hash"]:
+            raise ValueError("adapter drift")
+        witnesses = {}
+        killed = replay.run(src, design["vectors"], witnesses=witnesses)
+        expected = req["required_mutants"]
+        # replay.run raises on failed execution or unequal observations.
+        mask |= 16 | 32 | 64
+        if sorted(expected) == sorted(killed):
+            mask |= 128
+        if not decide(mask)[1]:
+            raise ValueError("incomplete replay")
+        verdict = "AUDITED" if req["op"] == "audit" else "VERIFIED"
+        result = dict(verdict=verdict, killed=killed, cases=len(design["vectors"]),
+                      vectors_sha256=design["proof"]["vectors_sha256"], **req)
+        if verdict == "AUDITED":
+            result["mutation_witnesses"] = witnesses
+            result["scope"] = "Registered mutants and frozen cases only"
+    if not identity(req).items() <= req.items():
+        raise ValueError("inputs changed during execution")
+    return result
+
+
+def stop(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop)
+    with tempfile.TemporaryDirectory() as d:
+        print(json.dumps(execute(*json.load(sys.stdin), Path(d)), allow_nan=False))

@@ -1,0 +1,47 @@
+{
+  "admission": {
+    "design": "verification/design",
+    "controls": [
+      "freeze",
+      "verify"
+    ],
+    "adapters": {
+      "python": "adapters/python",
+      "go": "adapters/go"
+    },
+    "mutants": {
+      "python": [
+        "skip-controls",
+        "skip-mutants",
+        "skip-freeze"
+      ],
+      "go": [
+        "skip-oracle",
+        "skip-real",
+        "skip-replay"
+      ]
+    }
+  },
+  "access": {
+    "design": "verification/access",
+    "controls": [
+      "authenticated",
+      "authorized_scope",
+      "requires_owner",
+      "owner_matches",
+      "target_allowed"
+    ],
+    "adapters": {
+      "python": "adapters/access"
+    },
+    "mutants": {
+      "python": [
+        "skip-auth",
+        "skip-scope",
+        "skip-owner-required",
+        "skip-owner-match",
+        "skip-target"
+      ]
+    }
+  }
+}

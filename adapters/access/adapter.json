@@ -1,0 +1,12 @@
+{
+  "source": "policy.py",
+  "language": "python",
+  "output_bits": true,
+  "mutants": [
+    {"id":"skip-auth","old":"bool(mask & 1)","new":"True","case":18},
+    {"id":"skip-scope","old":"bool(mask & 2)","new":"True","case":17},
+    {"id":"skip-owner-required","old":"bool(mask & 4)","new":"False","case":23},
+    {"id":"skip-owner-match","old":"bool(mask & 8)","new":"True","case":23},
+    {"id":"skip-target","old":"bool(mask & 16)","new":"True","case":3}
+  ]
+}

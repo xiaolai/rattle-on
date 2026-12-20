@@ -1,0 +1,10 @@
+{
+  "output_bits": true,
+  "source": "policy.py",
+  "language": "python",
+  "mutants": [
+    {"id":"skip-controls","old":"(mask & 15) == 15","new":"(mask & 7) == 7","case":7},
+    {"id":"skip-mutants","old":"(mask & 240) == 240","new":"(mask & 112) == 112","case":127},
+    {"id":"skip-freeze","old":"frozen and (mask","new":"(mask","case":240}
+  ]
+}

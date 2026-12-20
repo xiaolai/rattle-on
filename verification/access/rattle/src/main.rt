@@ -1,0 +1,37 @@
+#[total]
+pub fn allow(authenticated: u64, authorized_scope: u64, requires_owner: u64, owner_matches: u64, target_allowed: u64) -> u64
+    ensures { authenticated ≡ 0 → result ≡ 0 }
+    ensures { authorized_scope ≡ 0 → result ≡ 0 }
+    ensures { target_allowed ≡ 0 → result ≡ 0 }
+    ensures { (requires_owner ≡ 1) × (owner_matches ≡ 0) → result ≡ 0 }
+    ensures { (authenticated ≡ 1) × (authorized_scope ≡ 1) × (target_allowed ≡ 1) × (requires_owner ≡ 0) × (owner_matches ≤ 1) → result ≡ 1 }
+    ensures { (authenticated ≡ 1) × (authorized_scope ≡ 1) × (target_allowed ≡ 1) × (owner_matches ≡ 1) × (requires_owner ≤ 1) → result ≡ 1 }
+    ensures { 1 < authenticated → result ≡ 0 }
+    ensures { 1 < authorized_scope → result ≡ 0 }
+    ensures { 1 < requires_owner → result ≡ 0 }
+    ensures { 1 < owner_matches → result ≡ 0 }
+    ensures { 1 < target_allowed → result ≡ 0 }
+    ensures { result ≤ 1 }
+{
+    if (authenticated == 1) & (authorized_scope == 1) & (target_allowed == 1) {
+        if (requires_owner < 2) & (owner_matches < 2) {
+            if requires_owner == 0 { 1 } else if owner_matches == 1 { 1 } else { 0 }
+        } else { 0 }
+    } else { 0 }
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let authenticated: u64 = fields.next().unwrap().parse().unwrap();
+        let authorized_scope: u64 = fields.next().unwrap().parse().unwrap();
+        let requires_owner: u64 = fields.next().unwrap().parse().unwrap();
+        let owner_matches: u64 = fields.next().unwrap().parse().unwrap();
+        let target_allowed: u64 = fields.next().unwrap().parse().unwrap();
+        let result = allow(authenticated, authorized_scope, requires_owner, owner_matches, target_allowed);
+        println!("{}", result);
+    }
+}

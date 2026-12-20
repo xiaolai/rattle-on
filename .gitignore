@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+
+# Local post-checkout and post-merge hooks provision the policy in managed worktrees.
+# Standalone checkouts run python3 -B verification/check.py directly.
+/.legion/

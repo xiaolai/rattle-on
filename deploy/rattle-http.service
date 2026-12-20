@@ -1,0 +1,24 @@
+[Unit]
+Description=Rattle On authenticated MCP endpoint
+After=rattled.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+EnvironmentFile=%h/.config/rattle-server/http.conf
+WorkingDirectory=%h/.local/share/rattle-server/http-current/mcp_bridge
+ExecStart=%h/.local/share/rattle-server/http-current/mcp_bridge/.venv/bin/python -B http_server.py
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=50
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+LockPersonality=true
+LimitCORE=0
+MemoryMax=768M
+TasksMax=128
+
+[Install]
+WantedBy=default.target

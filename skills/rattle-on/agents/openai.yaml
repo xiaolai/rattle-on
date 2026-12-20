@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rattle On"
+  short_description: "Design focused tests and verify real behavior"
+  default_prompt: "Use $rattle-on to design the smallest meaningful tests for this change and check the real implementation."

@@ -1,0 +1,44 @@
+#[total]
+pub fn freeze(proof: u64, clean: u64, oracle: u64, controls: u64) -> u64
+    ensures { (proof ≡ 1) × (clean ≡ 1) × (oracle ≡ 1) × (controls ≡ 1) → result ≡ 1 }
+    ensures { proof ≡ 0 → result ≡ 0 }
+    ensures { clean ≡ 0 → result ≡ 0 }
+    ensures { oracle ≡ 0 → result ≡ 0 }
+    ensures { controls ≡ 0 → result ≡ 0 }
+    ensures { result ≤ 1 }
+{
+    if (proof == 1) & (clean == 1) & (oracle == 1) & (controls == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn verify(frozen: u64, identity: u64, real: u64, replay: u64, mutants: u64) -> u64
+    ensures { (frozen ≡ 1) × (identity ≡ 1) × (real ≡ 1) × (replay ≡ 1) × (mutants ≡ 1) → result ≡ 1 }
+    ensures { frozen ≡ 0 → result ≡ 0 }
+    ensures { identity ≡ 0 → result ≡ 0 }
+    ensures { real ≡ 0 → result ≡ 0 }
+    ensures { replay ≡ 0 → result ≡ 0 }
+    ensures { mutants ≡ 0 → result ≡ 0 }
+    ensures { result ≤ 1 }
+{
+    if (frozen == 1) & (identity == 1) & (real == 1) & (replay == 1) & (mutants == 1) { 1 } else { 0 }
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let proof: u64 = fields.next().unwrap().parse().unwrap();
+        let clean: u64 = fields.next().unwrap().parse().unwrap();
+        let oracle: u64 = fields.next().unwrap().parse().unwrap();
+        let controls: u64 = fields.next().unwrap().parse().unwrap();
+        let identity: u64 = fields.next().unwrap().parse().unwrap();
+        let real: u64 = fields.next().unwrap().parse().unwrap();
+        let replay: u64 = fields.next().unwrap().parse().unwrap();
+        let mutants: u64 = fields.next().unwrap().parse().unwrap();
+        let frozen = freeze(proof, clean, oracle, controls);
+        let accepted = verify(frozen, identity, real, replay, mutants);
+        println!("{} {}", frozen, accepted);
+    }
+}

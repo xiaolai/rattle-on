@@ -1,0 +1,17 @@
+[Unit]
+Description=Rattle On upstream observations and isolated evaluation
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/rattle-server/current
+EnvironmentFile=%h/.config/rattle-server/worker.conf
+ExecStart=/usr/bin/python3 -B scripts/track_upstream.py
+TimeoutStartSec=14h
+KillMode=control-group
+UMask=0077
+Nice=15
+CPUQuota=400%
+MemoryMax=14G
+TasksMax=2048
+LimitCORE=0
