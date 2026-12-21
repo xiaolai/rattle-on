@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from rattle_server import auth
 
 ROOT = Path(__file__).resolve().parents[1]
+CLI = ROOT / "scripts/auth.py"
 
 
 class AccessTests(unittest.TestCase):
@@ -21,8 +22,8 @@ class AccessTests(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.state = Path(work.name)
 
-    def command(self, *args, success=True, script=ROOT / "scripts/auth.py"):
-        result = subprocess.run([sys.executable, "-B", script, "--state", self.state, *args],
+    def command(self, *args, success=True):
+        result = subprocess.run([sys.executable, "-B", CLI, "--state", self.state, *args],
                                 cwd=self.state, capture_output=True, timeout=15)
         self.assertEqual(result.returncode == 0, success)
         self.assertEqual(result.stdout, b"")
@@ -65,50 +66,39 @@ class AccessTests(unittest.TestCase):
             self.assertFalse(call(legacy, permitted)["ok"])
         self.assertEqual(call(legacy, "capabilities")["data"]["operations"], sorted(original))
 
-    def test_legacy_cli_and_canonical_cli_share_grants(self):
-        legacy = ROOT / "auth.py"
-        self.assertEqual(legacy.resolve(strict=True), ROOT / "scripts/auth.py")
-        canonical = ROOT / "scripts/auth.py"
+    def test_revoke_all_keys_for_one_owner(self):
         other = self.issue("bob", "unrelated")
-        for i, (issuer, revoker) in enumerate(((legacy, canonical), (canonical, legacy))):
-            with self.subTest(issuer=issuer, revoker=revoker):
-                path = self.state / f"grant-{i}"
-                self.command("issue", "alice", "access", "--out", path, script=issuer)
-                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-                keys = (path.read_text().strip(), self.issue("alice", path.name + "-second"))
-                for key in keys:
-                    self.assertEqual(auth.authenticate(self.state, key).owner, "alice")
-                self.command("revoke", "alice", script=revoker)
-                for key in keys:
-                    with self.assertRaises(ValueError):
-                        auth.authenticate(self.state, key)
-                self.assertEqual(auth.authenticate(self.state, other).owner, "bob")
-        self.command("issue", "operator", "access", "--out", self.state / "bad",
-                     script=legacy, success=False)
-        self.assertFalse((self.state / "bad").exists())
+        keys = (self.issue("alice", "first"), self.issue("alice", "second"))
+        for key in keys:
+            self.assertEqual(auth.authenticate(self.state, key).owner, "alice")
+        self.command("revoke", "alice")
+        for key in keys:
+            with self.assertRaises(ValueError):
+                auth.authenticate(self.state, key)
+        self.assertEqual(auth.authenticate(self.state, other).owner, "bob")
 
-    def test_cross_entrypoints_with_default_home(self):
-        legacy, canonical = ROOT / "auth.py", ROOT / "scripts/auth.py"
+    def test_cli_rejects_operator(self):
+        path = self.state / "bad"
+        self.command("issue", "operator", "access", "--out", path, success=False)
+        self.assertFalse(path.exists())
+
+    def test_cli_with_default_home(self):
         env = dict(HOME=str(self.state), PATH=os.environ["PATH"])
         state = self.state / ".local/state/rattle-server"
-        for index, (issue, revoke) in enumerate(((legacy, canonical), (canonical, legacy))):
-            with self.subTest(issue=issue):
-                path = self.state / f"credential-{index}"
-                subprocess.run([sys.executable, "-B", issue, "issue", "alice", "access", "--out", path],
-                               env=env, check=True, cwd=self.state, timeout=10)
-                key = path.read_text().strip()
-                self.assertEqual(auth.authenticate(state, key).owner, "alice")
-                subprocess.run([sys.executable, "-B", revoke, "revoke", "alice"],
-                               env=env, check=True, cwd=self.state, timeout=10)
-                with self.assertRaisesRegex(ValueError, "^denied$"):
-                    auth.authenticate(state, key)
+        path = self.state / "credential"
+        subprocess.run([sys.executable, "-B", CLI, "issue", "alice", "access", "--out", path],
+                       env=env, check=True, cwd=self.state, timeout=10)
+        key = path.read_text().strip()
+        self.assertEqual(auth.authenticate(state, key).owner, "alice")
+        subprocess.run([sys.executable, "-B", CLI, "revoke", "alice"],
+                       env=env, check=True, cwd=self.state, timeout=10)
+        with self.assertRaisesRegex(ValueError, "^denied$"):
+            auth.authenticate(state, key)
 
     def test_output_cannot_replace_grant_store(self):
         store = self.state / "grants.json"
-        for entry in (ROOT / "auth.py", ROOT / "scripts/auth.py"):
-            with self.subTest(entry=entry):
-                self.command("issue", "alice", "access", "--out", store, script=entry, success=False)
-                self.assertFalse(store.exists())
+        self.command("issue", "alice", "access", "--out", store, success=False)
+        self.assertFalse(store.exists())
 
     def test_invalid_key_encoding_is_a_denial(self):
         with self.assertRaisesRegex(ValueError, "^denied$"):

@@ -85,7 +85,7 @@ class InstallerTests(unittest.TestCase):
         self.new.mkdir()
         archive = self.home / "release.tar"
         with tarfile.open(archive, "w") as out:
-            for path in (*ENTRIES, "auth.py", "scripts/auth.py", "rattlectl", "deploy/rattled.service", "rattle_server",
+            for path in (*ENTRIES, "scripts/auth.py", "rattlectl", "deploy/rattled.service", "rattle_server",
                          "targets.json", "adapters", "verification/design", "verification/access"):
                 out.add(ROOT / path, arcname=path)
         with tarfile.open(archive) as source:
@@ -269,7 +269,7 @@ PYTHON""",
         self.assertFalse(stale.is_symlink())
 
     def test_incomplete_package_rejected_before_selection(self):
-        dependencies = ["auth.py", "scripts/auth.py", "targets.json", "adapters/access/policy.py", "adapters/python/policy.py",
+        dependencies = ["scripts/auth.py", "targets.json", "adapters/access/policy.py", "adapters/python/policy.py",
                         "adapters/go/main.go", "adapters/go/adapter.json", "adapters/access/adapter.json",
                         "adapters/python/adapter.json", "verification/design/prove.py",
                         "verification/access/proof_receipt.json", "verification/design/rattle/src/main.rt"]

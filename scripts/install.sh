@@ -19,9 +19,8 @@ valid() {
 valid "$release" || die "Expected releases/<full commit SHA> with executable rattlectl"
 # Only check the incoming package here. Rollback may target a pre-package release.
 # Match the worker's refusal to hash symlinks, including unlisted target files.
-[[ ! -L "$release/verification" && ! -L "$release/scripts" &&
-   -L "$release/auth.py" && $(readlink "$release/auth.py") == scripts/auth.py ]] ||
-    die "Incomplete worker package: invalid directory or grant CLI link"
+[[ ! -L "$release/verification" && ! -L "$release/scripts" ]] ||
+    die "Incomplete worker package: invalid directory"
 links=$(find "$release"/{rattle_server,adapters,verification/design,verification/access} -type l -print) ||
     die "Incomplete worker package: cannot inspect dependencies"
 [[ -z $links ]] || die "Incomplete worker package: symlinked dependency"
