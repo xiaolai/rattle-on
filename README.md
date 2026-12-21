@@ -4,7 +4,33 @@
 
 Rattle On is a development server for engineers and coding agents. It uses [Rattle](https://github.com/anthropics/rattle) to check a small, executable model of a rule, then gives you a set of inputs and expected outputs you can reuse across implementations. Your application can stay in Go, Python, or another language with a suitable adapter.
 
-[Try the example](#quick-start) · [Try the skill](#try-the-rattle-on-skill) · [See the results](#how-many-known-bugs-did-the-tests-catch) · [Connect an agent](#connect-a-coding-agent) · [Register a project](#bring-your-own-project) · [Host a worker](docs/SELF-HOSTING.md)
+[Run with Docker](#run-with-docker) · [Try the example](#quick-start) · [Try the skill](#try-the-rattle-on-skill) · [See the results](#how-many-known-bugs-did-the-tests-catch) · [Connect an agent](#connect-a-coding-agent) · [Register a project](#bring-your-own-project) · [Host a worker](docs/SELF-HOSTING.md)
+
+## Run with Docker
+
+> [!WARNING]
+> [Upstream Rattle](https://github.com/anthropics/rattle#rattle) is an unmaintained research preview and has not been security audited. Use Rattle On in a trusted development environment. Keep it out of production and never run untrusted code through it.
+
+Use Docker on **native Linux x86-64 with AVX2** and allow **30 GB of free disk space**. The bundled examples passed with container memory limits of 4 GiB and 8 GiB. Other workloads may need more memory.
+
+Pull the pinned image from Docker Hub, then run the worker offline. A `latest` tag is also planned.
+
+```sh
+docker pull xiaolai/rattle-on:51dc076
+docker run -d --name rattleon --network none --init \
+  -v rattleon-state:/home/worker/.local/state/rattle-server \
+  xiaolai/rattle-on:51dc076
+docker inspect --format '{{.State.Health.Status}}' rattleon
+```
+
+Repeat `docker inspect` until it prints `healthy`. Then generate a fresh proof for the bundled example and test the MCP connection.
+
+```sh
+docker exec rattleon python3 scripts/smoke_worker.py rattlectl
+docker exec rattleon python3 scripts/smoke_stdio.py
+```
+
+For MCP over stdio, configure a trusted client to run `docker exec -i rattleon rattle-mcp`. See the [client configuration](docs/DOCKER.md#connect-a-trusted-coding-agent) or [load an archive offline](docs/DOCKER.md#load-and-start-the-worker).
 
 ## Why Rattle On?
 
@@ -30,9 +56,6 @@ Take the chat example above. A test might check what happens when *Delivered* ar
 ## What does Rattle On add?
 
 **Rattle On** is a separate project that lets you use Rattle for predesign and verification while keeping your application in its existing language. A trusted worker runs the proof toolchain, compares the model's outputs with an independent reference called an *oracle*, and saves the agreed cases. A developer or agent can later ask the worker to replay those cases against each implementation.
-
-> [!WARNING]
-> [Upstream Rattle](https://github.com/anthropics/rattle#rattle) is an unmaintained research preview and has not been security audited. Use Rattle On in a trusted development environment. Keep it out of production and never run untrusted code through it.
 
 The frozen cases are ordinary JSON. You can read the [frozen cases](verification/design/vectors.json), run them in another language, and keep them as regression tests. You need the pinned Rattle toolchain to regenerate the proof. Your deployed application needs no connection to the worker.
 

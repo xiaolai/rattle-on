@@ -1,27 +1,30 @@
 # Run Rattle On offline with Docker
 
-Use a trusted **Linux x86-64 host with AVX2** and Docker. The image includes
-the compiled Rattle toolchain, Rattle On worker, examples and MCP bridge.
-It runs as a non-root user and needs no published ports or network access.
+Use Docker on **native Linux x86-64 with AVX2** and allow **30 GB of free
+disk space**. The bundled examples passed with container memory limits of
+4 GiB and 8 GiB. Other workloads may need more memory.
 
-## Load and start the worker
+> [!WARNING]
+> Use Rattle On only for trusted development. Keep it out of production and
+> never run untrusted code through it. Upstream Rattle is an unaudited research preview.
 
-Get `rattleon.tar.gz` and its checksum from a trusted distributor. From the
-directory containing both files, run the following commands. Stop if the
-checksum fails. Loading the archive replaces any existing `rattleon:local` tag.
+## Pull from Docker Hub and start the worker
+
+The image includes the compiled Rattle toolchain, worker, examples and MCP
+bridge. Pull the pinned tag while online. A `latest` tag is also planned.
+For a disconnected host, [load an archive instead](#load-and-start-the-worker).
 
 ```sh
-sha256sum -c rattleon.tar.gz.sha256 && docker load -i rattleon.tar.gz
-```
-
-```sh
+docker pull xiaolai/rattle-on:51dc076
 docker run -d --name rattleon --network none --init \
   -v rattleon-state:/home/worker/.local/state/rattle-server \
-  rattleon:local
+  xiaolai/rattle-on:51dc076
 docker inspect --format '{{.State.Health.Status}}' rattleon
 ```
 
-Repeat the inspection until it reports `healthy`. If the worker exits or
+The worker runs as a non-root user with no network access or published ports.
+The named volume `rattleon-state` stores jobs and results.
+Repeat `docker inspect` until it reports `healthy`. If the worker exits or
 stays unhealthy, check `docker logs rattleon` and confirm the host exposes
 AVX2 with `grep -qw avx2 /proc/cpuinfo && echo AVX2`.
 
@@ -37,7 +40,9 @@ docker exec rattleon python3 scripts/smoke_stdio.py
 
 The first check generates a fresh proof for `admission`, replays 256 cases
 each in Python and Go, and detects three deliberate mistakes per language.
-The second checks the MCP tool inventory and calls `rattle_doctor`.
+Look for `python 256` and `go 256` followed by the detected mistakes.
+The second checks the MCP tool inventory and prints `doctor OK` after
+calling `rattle_doctor` successfully.
 
 To list installed targets, pipe a single JSON request into the CLI.
 Use the same prefix for the other [CLI examples](SELF-HOSTING.md#cli-walkthrough).
@@ -73,6 +78,26 @@ the worker. To replace it, stop it, run `docker rm rattleon` and repeat the
 start command with the same named volume. The volume retains jobs and
 results until you remove it. Run only one worker against it at a time,
 back it up before upgrades and monitor disk space. There is no automatic pruning.
+
+## Load and start the worker
+
+Use this method instead of pulling from Docker Hub. Get `rattleon.tar.gz`
+and its checksum from a trusted distributor. From the directory containing
+both files, run the following commands. Stop if the checksum fails.
+Loading the archive replaces any existing `rattleon:local` tag.
+
+```sh
+sha256sum -c rattleon.tar.gz.sha256 && docker load -i rattleon.tar.gz
+```
+
+```sh
+docker run -d --name rattleon --network none --init \
+  -v rattleon-state:/home/worker/.local/state/rattle-server \
+  rattleon:local
+docker inspect --format '{{.State.Health.Status}}' rattleon
+```
+
+Repeat `docker inspect` until it reports `healthy`, then [prove the example](#prove-the-example).
 
 ## Build and check a distribution archive
 
