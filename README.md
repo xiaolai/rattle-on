@@ -2,8 +2,6 @@
 
 **Prove a design before you build it. Check the code you ship against the same design.**
 
-The [Docker Hub image](https://hub.docker.com/r/xiaolai/rattle-on) includes the worker and prebuilt Rattle toolchain. You can [run the demo](#run-with-docker) and [connect your coding agent](#connect-over-stdio) without cloning this repository or compiling the toolchain.
-
 Rattle On is a development server for engineers and coding agents. It uses [Rattle](https://github.com/anthropics/rattle) to check a small, executable model of a rule, then gives you a set of inputs and expected outputs you can reuse across implementations. Your application can stay in Go, Python, or another language with a suitable adapter.
 
 [Run with Docker](#run-with-docker) · [Try the example](#quick-start) · [Try the skill](#try-the-rattle-on-skill) · [See the results](#how-many-known-bugs-did-the-tests-catch) · [Connect an agent](#connect-a-coding-agent) · [Register a project](#bring-your-own-project) · [Host a worker](docs/SELF-HOSTING.md)
@@ -13,11 +11,13 @@ Rattle On is a development server for engineers and coding agents. It uses [Ratt
 > [!WARNING]
 > [Upstream Rattle](https://github.com/anthropics/rattle#rattle) is an unmaintained research preview and has not been security audited. Use Rattle On in a trusted development environment. Keep it out of production and never run untrusted code through it.
 
-Use Docker on **native Linux amd64 (x86-64) with AVX2** and allow **30 GB of free disk space**. The bundled examples passed with container memory limits of 4 GiB and 8 GiB. Other workloads may need more memory.
+The [Docker Hub image](https://hub.docker.com/r/xiaolai/rattle-on) includes Rattle On and the precompiled Rattle toolchain. You can skip cloning this repository and building Rattle.
 
-**On a Mac or ARM machine?** Run the Docker command on a Linux amd64 host with AVX2. To keep your agent on your own machine, [connect it to a hosted worker](#connect-a-coding-agent) over HTTPS.
+**1. Check your machine.** Use Docker on **native Linux amd64 (x86-64) with AVX2** and allow **30 GB of free disk space**. The bundled examples passed with container memory limits of 4 GiB and 8 GiB. Other workloads may need more memory.
 
-Run this command on the Linux host. Docker downloads the image on the first run, so it needs internet access for that step. The demo itself runs offline.
+On a Mac or ARM machine, run the demo on a compatible Linux host. To keep your agent on your own machine, [connect to a worker configured for HTTPS](#connect-a-coding-agent). The Docker demo alone does not expose an HTTPS endpoint.
+
+**2. Run the demo.** Docker downloads the image (about 3.56 GB) on the first run. The demo itself runs offline.
 
 ```sh
 docker run --rm --init --network none xiaolai/rattle-on:51dc076 demo
@@ -29,7 +29,9 @@ If Docker can't find `demo` or starts the Python SDK's `mcp` command, [refresh t
 
 ### Connect over stdio
 
-On the Linux host, use [mcp-docker-hub.json](docs/mcp-docker-hub.json) with a trusted MCP client that supports the `mcpServers` format. If you already have servers configured, copy just the `rattle` entry into your existing `mcpServers` object and keep the other entries. Each session starts its own temporary worker with full operator access. If the first download would exceed the client's startup timeout, run `docker pull xiaolai/rattle-on:51dc076` first.
+**3. Connect your agent on the Linux host.** Each session starts a temporary worker with full operator access. Use a trusted MCP client that supports the `mcpServers` format. If you skipped the demo, run `docker pull xiaolai/rattle-on:51dc076` first to avoid a timeout during download.
+
+[Download the JSON configuration](https://raw.githubusercontent.com/xiaolai/rattle-on/main/docs/mcp-docker-hub.json) or copy it below. If you already have servers configured, add just the `rattle` entry to your existing `mcpServers` object.
 
 ```json
 {
@@ -42,13 +44,13 @@ On the Linux host, use [mcp-docker-hub.json](docs/mcp-docker-hub.json) with a tr
 }
 ```
 
-Save the configuration and reconnect the `rattle` server or restart your client. Then ask your agent to check the connection.
+**4. Check the connection.** Save the configuration and reconnect the `rattle` server or restart your client. Give your agent this prompt.
 
-> Call `rattle_doctor` and report any failed checks. Then call `rattle_targets` and tell me whether the bundled `admission` target is available.
+> Call `rattle_doctor` and tell me whether the worker is running. Then call `rattle_targets` and tell me whether the bundled `admission` target is available.
 
-Both calls should succeed and the target list should include `admission`. The demo checks its own connection. These calls confirm that your agent can reach the worker.
+Expect `running` from the worker and `admission` in the target list.
 
-The temporary worker discards jobs and results when the session ends. To keep jobs and results across sessions, [start a persistent worker](docs/DOCKER.md#start-a-persistent-worker). To check your own code, [register your project](docs/SELF-HOSTING.md#register-a-trusted-project). For a disconnected machine, [load an archive](docs/DOCKER.md#load-and-start-the-worker).
+The temporary worker discards jobs and results when the session ends. To save them, [start a persistent worker](docs/DOCKER.md#start-a-persistent-worker). To check your own code, [register your project](docs/SELF-HOSTING.md#register-a-trusted-project). For a disconnected machine, [load an archive](docs/DOCKER.md#load-and-start-the-worker).
 
 ## Why Rattle On?
 
