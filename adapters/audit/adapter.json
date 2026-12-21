@@ -1,0 +1,13 @@
+{
+  "source": "policy.py",
+  "language": "python",
+  "output_bits": false,
+  "mutants": [
+    {"id": "skip-design", "old": "bool(mask & 1)", "new": "True", "case": 62},
+    {"id": "skip-identity", "old": "bool(mask & 2)", "new": "True", "case": 61},
+    {"id": "skip-baseline-ran", "old": "bool(mask & 4)", "new": "True", "case": 59},
+    {"id": "skip-baseline-match", "old": "bool(mask & 8)", "new": "True", "case": 55},
+    {"id": "skip-mutants", "old": "bool(mask & 16)", "new": "True", "case": 47},
+    {"id": "skip-witnesses", "old": "bool(mask & 32)", "new": "True", "case": 31}
+  ]
+}

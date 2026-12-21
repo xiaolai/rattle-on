@@ -107,16 +107,36 @@ class Admission(unittest.TestCase):
                 self.assertTrue(engine.identity(req).items() <= req.items())
 
     def test_incomplete_mutant_coverage(self):
-        for op in ("verify", "audit"):
-            req = dict(self.verify, adapter="python", op=op)
-            req.update(engine.identity(req))
-            expected = req["required_mutants"]
-            self.assertEqual(len(expected), 3)
-            for observed in (expected[:2], expected[:2] + ["unexpected"], expected[:2] + expected[:1]):
-                with self.subTest(op=op, observed=observed), tempfile.TemporaryDirectory() as tmp:
-                    with patch.object(engine.replay, "run", return_value=observed):
-                        with self.assertRaisesRegex(ValueError, "^incomplete replay$"):
-                            engine.execute(req, self.design, Path(tmp))
+        req = dict(self.verify, adapter="python", op="verify")
+        req.update(engine.identity(req))
+        expected = req["required_mutants"]
+        self.assertEqual(len(expected), 3)
+        for observed in (expected[:2], expected[:2] + ["unexpected"], expected[:2] + expected[:1]):
+            with self.subTest(op="verify", observed=observed), tempfile.TemporaryDirectory() as tmp:
+                with patch.object(engine.replay, "run", return_value=observed):
+                    with self.assertRaisesRegex(ValueError, "^incomplete replay$"):
+                        engine.execute(req, self.design, Path(tmp))
+        audit_req = dict(self.verify, adapter="python", op="audit")
+        audit_req.update(engine.identity(audit_req))
+        for observed in (expected[:2], expected[:2] + ["unexpected"], expected[:2] + expected[:1]):
+            fake = {
+                "baseline_ran": True,
+                "baseline_matched": True,
+                "cases": len(self.design["vectors"]),
+                "mismatch_count": 0,
+                "counterexamples": [],
+                "killed": observed,
+                "survived": [],
+                "mutation_witnesses": {k: {"case": 0, "expected": [0], "observed": [1], "total_differences": 1} for k in observed},
+                "surviving_witnesses": {},
+                "regression_lock": {"cases": [0], "count": 1, "regression_vectors_sha256": "0" * 64},
+            }
+            with self.subTest(op="audit", observed=observed), tempfile.TemporaryDirectory() as tmp:
+                with patch.object(engine.replay, "audit", return_value=fake):
+                    report = engine.execute(audit_req, self.design, Path(tmp))
+                self.assertEqual(report["verdict"], "AUDIT_FAILED")
+                self.assertEqual(report["audit_verdict"], "AUDIT_MUTANT_SURVIVED")
+                self.assertFalse(report["can_certify_core"])
 
     def test_predesign_refuses_untrusted_compiler_before_runner(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -253,9 +273,117 @@ class Admission(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             report = engine.execute(req, self.design, Path(tmp))
         self.assertEqual(report["verdict"], "AUDITED")
+        self.assertEqual(report["audit_verdict"], "AUDIT_CLEAN")
+        self.assertTrue(report["can_certify_core"])
+        self.assertEqual(report["mismatch_count"], 0)
+        self.assertEqual(report["counterexamples"], [])
+        self.assertEqual(report["survived"], [])
+        self.assertEqual(report["surviving_witnesses"], {})
         self.assertEqual(len(report["mutation_witnesses"]), 3)
+        self.assertGreater(report["regression_lock"]["count"], 0)
         for item in report["mutation_witnesses"].values():
             self.assertNotEqual(item["expected"], item["observed"])
+
+    def test_audit_diagnostic_failures(self):
+        req = dict(self.verify, op="audit", adapter="python")
+        req.update(engine.identity(req))
+        lock = {"cases": [0], "count": 1, "regression_vectors_sha256": "0" * 64}
+        witness = {"case": 0, "expected": [0, 0, 0], "observed": [0, 1, 0], "total_differences": 1}
+        scenarios = [
+            ("AUDIT_REGRESSION_MISMATCH", dict(
+                baseline_ran=True, baseline_matched=False, cases=256, mismatch_count=2,
+                counterexamples=[{"case": 0, "input": 0, "expected": [0, 0, 0], "observed": [0, 1, 0]}],
+                killed=[], survived=req["required_mutants"], mutation_witnesses={},
+                surviving_witnesses={m: witness for m in req["required_mutants"]}, regression_lock=lock,
+            )),
+            ("AUDIT_MUTANT_SURVIVED", dict(
+                baseline_ran=True, baseline_matched=True, cases=256, mismatch_count=0,
+                counterexamples=[], killed=req["required_mutants"][:2], survived=req["required_mutants"][2:],
+                mutation_witnesses={m: witness for m in req["required_mutants"][:2]},
+                surviving_witnesses={m: witness for m in req["required_mutants"][2:]}, regression_lock=lock,
+            )),
+            ("AUDIT_EXECUTION_ERROR", dict(
+                baseline_ran=False, baseline_matched=False, cases=256, mismatch_count=0,
+                counterexamples=[], killed=[], survived=[], mutation_witnesses={},
+                surviving_witnesses={}, regression_lock=lock, error="baseline exited 1",
+            )),
+            ("AUDIT_INVALID_INPUT", dict(
+                baseline_ran=True, baseline_matched=True, cases=256, mismatch_count=0,
+                counterexamples=[], killed=req["required_mutants"], survived=[],
+                mutation_witnesses={}, surviving_witnesses={}, regression_lock=lock,
+            )),
+        ]
+        for expected_verdict, fake in scenarios:
+            with self.subTest(expected_verdict=expected_verdict), tempfile.TemporaryDirectory() as tmp:
+                with patch.object(engine.replay, "audit", return_value=fake):
+                    report = engine.execute(req, self.design, Path(tmp))
+                self.assertEqual(report["verdict"], "AUDIT_FAILED")
+                self.assertNotEqual(report["verdict"], "VERIFIED")
+                self.assertEqual(report["audit_verdict"], expected_verdict)
+                self.assertFalse(report["can_certify_core"])
+
+    def test_proof_delta(self):
+        from rattle_server import auth
+        self.db.finish(self.job, 1, result=self.design)
+        same = handle(self.db, dict(v=1, op="proof_delta", target="admission",
+                                    base_design=self.job, head_design=self.job))
+        self.assertEqual(same["audit_impact"], "UNCHANGED_PROVED_CORE")
+        self.assertFalse(same["design_changed"])
+        self.assertFalse(same["vectors_changed"])
+        self.assertEqual((same["added_count"], same["removed_count"], same["changed_count"]), (0, 0, 0))
+
+        job2 = handle(self.db, self.req)["id"]
+        self.db.claim()
+        design_only = dict(self.design, design_hash="a" * 64)
+        self.db.finish(job2, 1, result=design_only)
+        only = handle(self.db, dict(v=1, op="proof_delta", target="admission",
+                                    base_design=self.job, head_design=job2))
+        self.assertEqual(only["audit_impact"], "DESIGN_ONLY_DELTA")
+        self.assertTrue(only["design_changed"])
+        self.assertFalse(only["vectors_changed"])
+
+        job3 = handle(self.db, self.req)["id"]
+        self.db.claim()
+        mutated_vectors = [list(row) for row in self.design["vectors"][1:]]
+        for i in range(40):
+            mutated_vectors[i][-1] ^= 1
+        mutated_vectors.append([999, 0, 0])
+        raw = (json.dumps(mutated_vectors, separators=(",", ":")) + "\n").encode()
+        vec_delta = dict(
+            self.design,
+            design_hash="b" * 64,
+            vectors=mutated_vectors,
+            proof=dict(self.design["proof"], vectors_sha256=engine.sha(raw)),
+        )
+        self.db.finish(job3, 1, result=vec_delta)
+        delta = handle(self.db, dict(v=1, op="proof_delta", target="admission",
+                                     base_design=self.job, head_design=job3))
+        self.assertEqual(delta["audit_impact"], "VECTORS_DELTA")
+        self.assertTrue(delta["design_changed"])
+        self.assertTrue(delta["vectors_changed"])
+        self.assertEqual(delta["added_count"], 1)
+        self.assertEqual(delta["removed_count"], 1)
+        self.assertEqual(delta["changed_count"], 40)
+        self.assertEqual(len(delta["sample_diffs"]), 32)
+
+        # Security: owner mismatch, scope missing, non-predesign job, wrong target
+        alice = auth.Principal("alice", auth.SCOPES, {"admission"})
+        with self.assertRaisesRegex(ValueError, "denied"):
+            handle(self.db, dict(v=1, op="proof_delta", target="admission",
+                                 base_design=self.job, head_design=job2), alice)
+        no_scope = auth.Principal("operator", {"status"}, {"admission"})
+        with self.assertRaisesRegex(ValueError, "denied"):
+            handle(self.db, dict(v=1, op="proof_delta", target="admission",
+                                 base_design=self.job, head_design=job2), no_scope)
+        verify_job = handle(self.db, dict(self.verify, adapter="python"))["id"]
+        self.db.claim()
+        self.db.finish(verify_job, 1, result={"verdict": "VERIFIED"})
+        with self.assertRaisesRegex(ValueError, "design not ready"):
+            handle(self.db, dict(v=1, op="proof_delta", target="admission",
+                                 base_design=self.job, head_design=verify_job))
+        with self.assertRaisesRegex(ValueError, "design mismatch"):
+            handle(self.db, dict(v=1, op="proof_delta", target="access",
+                                 base_design=self.job, head_design=job2))
 
     def test_before_upgrade(self):
         from rattle_server import service

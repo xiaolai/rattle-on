@@ -13,7 +13,7 @@ import tempfile
 
 from adapters.access.policy import allow
 
-SCOPES = frozenset("predesign verify doctor targets status result cancel audit capabilities jobs version upstream_status".split())
+SCOPES = frozenset("predesign verify doctor targets status result cancel audit proof_delta capabilities jobs version upstream_status".split())
 
 
 @dataclass(frozen=True)

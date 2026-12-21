@@ -249,3 +249,14 @@ class AccessTests(unittest.TestCase):
             auth._update(self.state, args)
         self.assertEqual(args.out.read_text(), "replacement")
         self.assertEqual(store.read_bytes(), saved)
+
+    def test_proof_delta_scope_is_explicit_and_enforced(self):
+        self.assertIn("proof_delta", auth.SCOPES)
+        key = self.issue("delta-user", "delta-key", "--scopes", "proof_delta")
+        principal = auth.authenticate(self.state, key)
+        principal.require("proof_delta", "admission", "delta-user")
+        for req in (("audit", "admission", "delta-user"),
+                    ("proof_delta", "access", "delta-user"),
+                    ("proof_delta", "admission", "other-user")):
+            with self.assertRaisesRegex(ValueError, "^denied$"):
+                principal.require(*req)

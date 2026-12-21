@@ -29,6 +29,81 @@ def design_for(db, req):
         return job["result"]
 
 
+def _proof_delta(db, msg, principal):
+    target = msg["target"]
+    if target not in engine.targets():
+        raise ValueError("unknown target")
+    jobs = {}
+    for label, job_id in (("base", msg["base_design"]), ("head", msg["head_design"])):
+        job = db.get(job_id)
+        owner = job["request"].get("owner", "operator")
+        principal.require("proof_delta", job["request"]["target"], owner)
+        if job["request"]["target"] != target:
+            raise ValueError("design mismatch")
+        if job["state"] != "succeeded" or job["request"]["op"] != "predesign":
+            raise ValueError("design not ready")
+        res = job["result"]
+        if (not isinstance(res, dict) or not isinstance(res.get("vectors"), list)
+                or not isinstance(res.get("proof"), dict)
+                or not isinstance(res.get("design_hash"), str)
+                or not isinstance(res["proof"].get("vectors_sha256"), str)):
+            raise ValueError("invalid design result")
+        jobs[label] = res
+    base, head = jobs["base"], jobs["head"]
+    base_design_hash = base["design_hash"]
+    head_design_hash = head["design_hash"]
+    base_vectors_sha256 = base["proof"]["vectors_sha256"]
+    head_vectors_sha256 = head["proof"]["vectors_sha256"]
+    design_changed = base_design_hash != head_design_hash
+    vectors_changed = base_vectors_sha256 != head_vectors_sha256
+
+    def key_for(row):
+        return json.dumps(row[0], sort_keys=True, separators=(",", ":"))
+
+    base_map = {key_for(row): row for row in base["vectors"]}
+    head_map = {key_for(row): row for row in head["vectors"]}
+    added_count = 0
+    removed_count = 0
+    changed_count = 0
+    sample_diffs = []
+    for key, head_row in head_map.items():
+        if key not in base_map:
+            added_count += 1
+            if len(sample_diffs) < 32:
+                sample_diffs.append({"kind": "added", "input": head_row[0], "base": None, "head": head_row})
+        elif base_map[key] != head_row:
+            changed_count += 1
+            if len(sample_diffs) < 32:
+                sample_diffs.append({"kind": "changed", "input": head_row[0], "base": base_map[key], "head": head_row})
+    for key, base_row in base_map.items():
+        if key not in head_map:
+            removed_count += 1
+            if len(sample_diffs) < 32:
+                sample_diffs.append({"kind": "removed", "input": base_row[0], "base": base_row, "head": None})
+
+    if vectors_changed:
+        audit_impact = "VECTORS_DELTA"
+    elif design_changed:
+        audit_impact = "DESIGN_ONLY_DELTA"
+    else:
+        audit_impact = "UNCHANGED_PROVED_CORE"
+
+    return {
+        "target": target,
+        "design_changed": design_changed,
+        "vectors_changed": vectors_changed,
+        "audit_impact": audit_impact,
+        "base_design_hash": base_design_hash,
+        "head_design_hash": head_design_hash,
+        "base_vectors_sha256": base_vectors_sha256,
+        "head_vectors_sha256": head_vectors_sha256,
+        "added_count": added_count,
+        "removed_count": removed_count,
+        "changed_count": changed_count,
+        "sample_diffs": sample_diffs,
+    }
+
+
 def handle(db, msg, principal=None):
     if principal is None:
         principal = auth.Principal("operator", {"*"}, {"*"})
@@ -39,7 +114,8 @@ def handle(db, msg, principal=None):
     keys = {"predesign": {"target"}, "verify": {"target", "design", "adapter"},
             "doctor": set(), "targets": set(), "status": {"id"},
             "result": {"id"}, "cancel": {"id"}}
-    keys.update(audit=keys["verify"], jobs=set(), capabilities=set(), version=set(), upstream_status=set())
+    keys.update(audit=keys["verify"], proof_delta={"target", "base_design", "head_design"},
+                jobs=set(), capabilities=set(), version=set(), upstream_status=set())
     if op not in keys or set(msg) != keys[op] | {"v", "op"}:
         raise ValueError("unknown operation or invalid fields")
     principal.require(op, msg.get("target"))
@@ -50,6 +126,8 @@ def handle(db, msg, principal=None):
     if op in ("version", "upstream_status"):
         from . import upstream
         return upstream.version() if op == "version" else upstream.status(STATE)
+    if op == "proof_delta":
+        return _proof_delta(db, msg, principal)
     if op == "jobs":
         return {"jobs": db.history(principal.owner, principal.targets)}
     if op == "doctor":

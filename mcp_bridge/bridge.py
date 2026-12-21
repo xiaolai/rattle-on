@@ -123,6 +123,11 @@ def register_tools(mcp, request):
         """Audit a registered adapter using the supplied predesign job ID."""
         return await request("audit", target=target, design=design, adapter=adapter)
 
+    @mcp.tool(name="rattle_proof_delta", annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def proof_delta(target: str, base_design: str, head_design: str) -> dict[str, Any]:
+        """Compare two succeeded predesign jobs for a target without re-running proofs."""
+        return await request("proof_delta", target=target, base_design=base_design, head_design=head_design)
+
     @mcp.tool(name="rattle_status")
     async def status(id: str) -> dict[str, Any]:
         """Check job state without retrieving the full receipt."""
@@ -138,7 +143,7 @@ def register_tools(mcp, request):
         """Cancel an unfinished job. Confirm the intended ID before cancelling."""
         return await request("cancel", id=id)
 
-    return doctor, version, upstream_status, capabilities, targets, jobs, predesign, verify, audit, status, result, cancel
+    return doctor, version, upstream_status, capabilities, targets, jobs, predesign, verify, audit, proof_delta, status, result, cancel
 
 
 async def stdio_request(op, **fields):
@@ -146,7 +151,7 @@ async def stdio_request(op, **fields):
 
 
 mcp = FastMCP("Rattle", instructions=INSTRUCTIONS)
-(doctor, version, upstream_status, capabilities, targets, jobs, predesign, verify, audit, status, result, cancel) = register_tools(mcp, stdio_request)
+(doctor, version, upstream_status, capabilities, targets, jobs, predesign, verify, audit, proof_delta, status, result, cancel) = register_tools(mcp, stdio_request)
 
 
 if __name__ == "__main__":

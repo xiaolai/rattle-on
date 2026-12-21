@@ -1,0 +1,56 @@
+#[total]
+pub fn audit_verdict(design_valid: u64, identity_match: u64, baseline_ran: u64, baseline_matched: u64, all_mutants_killed: u64, witnesses_complete: u64) -> u64
+    ensures { (design_valid ≡ 1) × (identity_match ≡ 1) × (baseline_ran ≡ 1) × (baseline_matched ≡ 1) × (all_mutants_killed ≡ 1) × (witnesses_complete ≡ 1) → result ≡ 0 }
+    ensures { design_valid ≡ 0 → result ≡ 4 }
+    ensures { identity_match ≡ 0 → result ≡ 4 }
+    ensures { (design_valid ≡ 1) × (identity_match ≡ 1) × (baseline_ran ≡ 0) × (baseline_matched ≤ 1) × (all_mutants_killed ≤ 1) × (witnesses_complete ≤ 1) → result ≡ 3 }
+    ensures { (design_valid ≡ 1) × (identity_match ≡ 1) × (baseline_ran ≡ 1) × (baseline_matched ≡ 0) × (all_mutants_killed ≤ 1) × (witnesses_complete ≤ 1) → result ≡ 2 }
+    ensures { (design_valid ≡ 1) × (identity_match ≡ 1) × (baseline_ran ≡ 1) × (baseline_matched ≡ 1) × (all_mutants_killed ≡ 0) × (witnesses_complete ≤ 1) → result ≡ 1 }
+    ensures { (design_valid ≡ 1) × (identity_match ≡ 1) × (baseline_ran ≡ 1) × (baseline_matched ≡ 1) × (all_mutants_killed ≡ 1) × (witnesses_complete ≡ 0) → result ≡ 4 }
+    ensures { 1 < design_valid → result ≡ 4 }
+    ensures { 1 < identity_match → result ≡ 4 }
+    ensures { 1 < baseline_ran → result ≡ 4 }
+    ensures { 1 < baseline_matched → result ≡ 4 }
+    ensures { 1 < all_mutants_killed → result ≡ 4 }
+    ensures { 1 < witnesses_complete → result ≡ 4 }
+    ensures { result ≤ 4 }
+{
+    if (design_valid < 2) & (identity_match < 2) & (baseline_ran < 2) & (baseline_matched < 2) & (all_mutants_killed < 2) & (witnesses_complete < 2) {
+        if (design_valid == 1) & (identity_match == 1) {
+            if baseline_ran == 1 {
+                if baseline_matched == 1 {
+                    if all_mutants_killed == 1 {
+                        if witnesses_complete == 1 { 0 } else { 4 }
+                    } else { 1 }
+                } else { 2 }
+            } else { 3 }
+        } else { 4 }
+    } else { 4 }
+}
+
+#[total]
+pub fn can_certify_core(verdict: u64) -> u64
+    ensures { verdict ≡ 0 → result ≡ 1 }
+    ensures { 0 < verdict → result ≡ 0 }
+    ensures { result ≤ 1 }
+{
+    if verdict == 0 { 1 } else { 0 }
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let design_valid: u64 = fields.next().unwrap().parse().unwrap();
+        let identity_match: u64 = fields.next().unwrap().parse().unwrap();
+        let baseline_ran: u64 = fields.next().unwrap().parse().unwrap();
+        let baseline_matched: u64 = fields.next().unwrap().parse().unwrap();
+        let all_mutants_killed: u64 = fields.next().unwrap().parse().unwrap();
+        let witnesses_complete: u64 = fields.next().unwrap().parse().unwrap();
+        let verdict = audit_verdict(design_valid, identity_match, baseline_ran, baseline_matched, all_mutants_killed, witnesses_complete);
+        let certify = can_certify_core(verdict);
+        println!("{} {}", verdict, certify);
+    }
+}

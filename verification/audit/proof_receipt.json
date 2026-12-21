@@ -1,0 +1,24 @@
+{
+  "cases": 64,
+  "inputs": {
+    "BUILD.bazel": "c4e6cf788de910079f927094d7ad45ce75f1569efb6489f7f352c06d68ee5311",
+    "oracle.py": "b8cca87653789e503823b246be370e418feaaaa1824c30a3ecd65f3078c5f860",
+    "proofs/Lib.antt": "b510b8cf4edabe0bf22d3006b57470800382f56961590e5572493810c38efc7d",
+    "prove.py": "f8a3ef0575cc46fa39156fd88f8c35ae3481638ead2ec13de60f6c0e7e4903d8",
+    "src/main.rt": "88c2582bba00e788facfc204252cede756bf1013ee91d0307fae0e4dcd1bf368"
+  },
+  "negative_controls": [
+    "design_valid",
+    "identity_match",
+    "baseline_ran",
+    "baseline_matched",
+    "all_mutants_killed",
+    "witnesses_complete"
+  ],
+  "oracle_passed": true,
+  "postconditions": 17,
+  "proof_escapes": 0,
+  "rattle_sha": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+  "result": "PROVED",
+  "vectors_sha256": "b3dbb953e89904558317c80b5e3ae656e4c811db132b24929fe3444e19096801"
+}

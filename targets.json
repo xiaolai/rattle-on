@@ -43,5 +43,29 @@
         "skip-target"
       ]
     }
+  },
+  "audit": {
+    "design": "verification/audit",
+    "controls": [
+      "design_valid",
+      "identity_match",
+      "baseline_ran",
+      "baseline_matched",
+      "all_mutants_killed",
+      "witnesses_complete"
+    ],
+    "adapters": {
+      "python": "adapters/audit"
+    },
+    "mutants": {
+      "python": [
+        "skip-design",
+        "skip-identity",
+        "skip-baseline-ran",
+        "skip-baseline-match",
+        "skip-mutants",
+        "skip-witnesses"
+      ]
+    }
   }
 }

@@ -35,12 +35,14 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.run_cli.return_value = subprocess.CompletedProcess([], 0, b'{"v":1,"ok":true,"data":{}}')
 
     async def test_operations(self):
-        for op in "doctor version upstream_status capabilities targets jobs predesign verify audit status result cancel".split():
+        for op in "doctor version upstream_status capabilities targets jobs predesign verify audit proof_delta status result cancel".split():
             args = {}
             if op in ("predesign", "verify", "audit"):
                 args["target"] = "design"
                 if op != "predesign":
                     args.update(design="id", adapter="go")
+            elif op == "proof_delta":
+                args.update(target="design", base_design="base", head_design="head")
             elif op in ("status", "result", "cancel"):
                 args["id"] = "id"
             await getattr(bridge, op)(**args)
@@ -117,6 +119,8 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         schemas = {tool.name: tool for tool in await bridge.mcp.list_tools()}
         self.assertTrue(all(t.outputSchema for t in schemas.values()))
         self.assertEqual(schemas["rattle_status"].inputSchema["required"], ["id"])
+        self.assertEqual(schemas["rattle_proof_delta"].inputSchema["required"], ["target", "base_design", "head_design"])
+        self.assertTrue(schemas["rattle_proof_delta"].annotations.readOnlyHint)
 
 
 class HTTPSProbeTests(unittest.IsolatedAsyncioTestCase):
@@ -294,7 +298,7 @@ class HTTPSProbeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(all(authenticated))
                     if code == 200:
                         self.assertEqual(proc.returncode, 0, out)
-                        self.assertIn(b"12 tools, doctor OK", out)
+                        self.assertIn(b"13 tools, doctor OK", out)
                         self.assertEqual(paths, [b"/mcp"] * 4)
                         self.assertEqual(methods, [("initialize", None), ("notifications/initialized", None),
                                                    ("tools/list", None), ("tools/call", "rattle_doctor")])
@@ -386,7 +390,7 @@ with open("calls", "a") as log:
                                          [[[], {"v": 1, "op": "doctor"}]])
                         if worker == "running":
                             self.assertEqual(proc.returncode, 0, proc.stderr)
-                            self.assertIn("12 tools, doctor OK", proc.stdout)
+                            self.assertIn("13 tools, doctor OK", proc.stdout)
                         else:
                             self.assertNotEqual(proc.returncode, 0)
                             self.assertIn("worker not running", proc.stderr)

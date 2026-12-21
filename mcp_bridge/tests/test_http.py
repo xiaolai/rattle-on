@@ -275,7 +275,7 @@ class HTTPTests(PoolCases, unittest.IsolatedAsyncioTestCase):
     async def test_scope_and_target(self):
         async with session(self.url, self.keys["limited"]) as client:
             tools = (await client.list_tools()).tools
-            self.assertEqual(len(tools), 12)
+            self.assertEqual(len(tools), 13)
             self.assertTrue(all(t.outputSchema for t in tools))
             targets = await client.call_tool("rattle_targets", {})
             self.assertEqual(list(targets.structuredContent["data"]), ["access"])

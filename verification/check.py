@@ -55,6 +55,7 @@ from rattle_server import replay
 # Re-pin only after independently reviewing a newly proved design.
 RECEIPT = "f6893df75aa892001b5f1b4d4d2f196e3bf765045962eff78143956da2123974"
 ACCESS_RECEIPT = "d421c32b98d9def7c747e444d24dadaff34d6e414f15de9615b014958949bf4a"
+AUDIT_RECEIPT = "b2f34c2889a2bb8a60cb42817e2cd87c2a77378f7636b5e6941d28f6123e42bb"
 CONTROLS = {
     "python": {"skip-controls", "skip-mutants", "skip-freeze"},
     "go": {"skip-oracle", "skip-real", "skip-replay"},
@@ -116,6 +117,34 @@ def main():
     if set(killed) != {"skip-auth", "skip-scope", "skip-owner-required", "skip-owner-match", "skip-target"}:
         raise ValueError("access mutation coverage regressed")
     print("access: 32 cases matched, 5 mutants killed")
+    audit = ROOT / "verification/audit"
+    audit_controls = [
+        "design_valid",
+        "identity_match",
+        "baseline_ran",
+        "baseline_matched",
+        "all_mutants_killed",
+        "witnesses_complete",
+    ]
+    audit_rows = checked_vectors(audit, AUDIT_RECEIPT, audit_controls, 17, 64)
+    from adapters.audit.policy import decide as audit_decide
+    if audit_rows != [[m, *audit_decide(m)] for m in range(64)]:
+        raise ValueError("incomplete or incorrect audit vectors")
+    audit_dir = ROOT / "adapters/audit"
+    audit_spec = json.loads((audit_dir / "adapter.json").read_text())
+    if audit_spec["source"] != "policy.py" or audit_spec["language"] != "python" or len(audit_spec["mutants"]) != 6:
+        raise ValueError("wrong production audit adapter")
+    audit_killed = replay.run(audit_dir, audit_rows)
+    if set(audit_killed) != {
+        "skip-design",
+        "skip-identity",
+        "skip-baseline-ran",
+        "skip-baseline-match",
+        "skip-mutants",
+        "skip-witnesses",
+    }:
+        raise ValueError("audit mutation coverage regressed")
+    print("audit: 64 cases matched, 6 mutants killed")
     vectors = frozen_vectors()
     for language, required in CONTROLS.items():
         adapter = ROOT / "adapters" / language

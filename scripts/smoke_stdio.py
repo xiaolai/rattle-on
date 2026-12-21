@@ -19,7 +19,7 @@ async def smoke():
         if page.nextCursor is not None:
             raise RuntimeError("unexpected paginated tool inventory")
         inventory = page.tools
-        expected = "doctor version upstream_status capabilities targets jobs predesign verify audit status result cancel".split()
+        expected = "doctor version upstream_status capabilities targets jobs predesign verify audit proof_delta status result cancel".split()
         required = {"rattle_" + name for name in expected}
         if len(inventory) != len(required):
             raise RuntimeError("Unexpected MCP tool count")

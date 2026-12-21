@@ -15,6 +15,7 @@ if __name__ == "__main__":
     # The worker executes this file by absolute path from any directory.
     sys.path.insert(0, str(ROOT))
 
+from adapters.audit.policy import VERDICT_NAMES as AUDIT_VERDICT_NAMES, decide as audit_decide
 from adapters.python.policy import decide
 from rattle_server import replay
 
@@ -148,13 +149,71 @@ def execute(req, design, tmp):
                       vectors=json.loads((out / "vectors.json").read_bytes()),
                       atlas=(src / "atlas/README.md").read_text())
         check_design(req, result)
+    elif req["op"] == "audit":
+        check_design(req, design)
+        src = shutil.copytree(ROOT / cfg["adapters"][req["adapter"]], tmp / "impl", ignore=shutil.ignore_patterns("__pycache__"))
+        if tree(src) != req["adapter_hash"]:
+            raise ValueError("adapter drift")
+        report = replay.audit(src, design["vectors"])
+        expected = req["required_mutants"]
+        baseline_ran = bool(report.get("baseline_ran"))
+        baseline_matched = bool(report.get("baseline_matched"))
+        killed = list(report.get("killed", []))
+        survived = list(report.get("survived", []))
+        mutation_witnesses = dict(report.get("mutation_witnesses", {}))
+        surviving_witnesses = dict(report.get("surviving_witnesses", {}))
+        regression_lock = report.get("regression_lock")
+        all_mutants_killed = (
+            baseline_ran
+            and not survived
+            and len(killed) == len(expected)
+            and sorted(expected) == sorted(killed)
+        )
+        witnesses_complete = (
+            set(mutation_witnesses) == set(killed)
+            and set(surviving_witnesses) == set(survived)
+            and isinstance(regression_lock, dict)
+            and isinstance(regression_lock.get("cases"), list)
+            and type(regression_lock.get("count")) is int
+            and isinstance(regression_lock.get("regression_vectors_sha256"), str)
+        )
+        audit_flags = (
+            True,  # design_valid (checked by check_design)
+            True,  # identity_match (checked by identity + adapter_hash)
+            baseline_ran,
+            baseline_matched,
+            all_mutants_killed,
+            witnesses_complete,
+        )
+        audit_mask = sum(1 << i for i, flag in enumerate(audit_flags) if flag)
+        verdict_code, certify_bit = audit_decide(audit_mask)
+        audit_verdict = AUDIT_VERDICT_NAMES[verdict_code]
+        can_certify_core = bool(certify_bit)
+        verdict = "AUDITED" if can_certify_core else "AUDIT_FAILED"
+        result = dict(
+            verdict=verdict,
+            audit_verdict=audit_verdict,
+            can_certify_core=can_certify_core,
+            cases=len(design["vectors"]),
+            mismatch_count=report["mismatch_count"],
+            counterexamples=report["counterexamples"],
+            killed=killed,
+            survived=survived,
+            mutation_witnesses=mutation_witnesses,
+            surviving_witnesses=surviving_witnesses,
+            regression_lock=regression_lock,
+            vectors_sha256=design["proof"]["vectors_sha256"],
+            scope="Registered mutants and frozen cases only",
+            **req,
+        )
+        if report.get("error"):
+            result["error"] = report["error"]
     else:
         mask = check_design(req, design)
         src = shutil.copytree(ROOT / cfg["adapters"][req["adapter"]], tmp / "impl", ignore=shutil.ignore_patterns("__pycache__"))
         if tree(src) != req["adapter_hash"]:
             raise ValueError("adapter drift")
-        witnesses = {}
-        killed = replay.run(src, design["vectors"], witnesses=witnesses)
+        killed = replay.run(src, design["vectors"])
         expected = req["required_mutants"]
         # replay.run raises on failed execution or unequal observations.
         mask |= 16 | 32 | 64
@@ -162,12 +221,8 @@ def execute(req, design, tmp):
             mask |= 128
         if not decide(mask)[1]:
             raise ValueError("incomplete replay")
-        verdict = "AUDITED" if req["op"] == "audit" else "VERIFIED"
-        result = dict(verdict=verdict, killed=killed, cases=len(design["vectors"]),
+        result = dict(verdict="VERIFIED", killed=killed, cases=len(design["vectors"]),
                       vectors_sha256=design["proof"]["vectors_sha256"], **req)
-        if verdict == "AUDITED":
-            result["mutation_witnesses"] = witnesses
-            result["scope"] = "Registered mutants and frozen cases only"
     if not identity(req).items() <= req.items():
         raise ValueError("inputs changed during execution")
     return result

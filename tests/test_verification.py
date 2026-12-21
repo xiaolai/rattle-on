@@ -90,3 +90,13 @@ class DiscoveryTests(unittest.TestCase):
             (tests / "test_auth.py").write_text(example + "def setUpModule(): raise SystemExit(0)\n")
             with self.assertRaisesRegex(RuntimeError, "exited before completing"):
                 run_suite(folder, "server", [sys.executable])
+
+    def test_audit_policy_matches_frozen_vectors_and_rejects_out_of_range(self):
+        import json
+        from adapters.audit.policy import decide
+        vectors = json.loads((Path(__file__).resolve().parents[1] / "verification/audit/vectors.json").read_text())
+        self.assertEqual(len(vectors), 64)
+        self.assertEqual([[m, *decide(m)] for m in range(64)], vectors)
+        for bad in (-1, 64, True, False, "63", None):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                decide(bad)

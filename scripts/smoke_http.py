@@ -17,7 +17,7 @@ async def inspect_tools(session):
     if page.nextCursor is not None:
         raise RuntimeError("unexpected paginated tool inventory")
     tools = page.tools
-    ops = "doctor version upstream_status capabilities targets jobs predesign verify audit status result cancel"
+    ops = "doctor version upstream_status capabilities targets jobs predesign verify audit proof_delta status result cancel"
     required = {"rattle_" + op for op in ops.split()}
     if len(tools) != len(required) or {tool.name for tool in tools} != required:
         raise RuntimeError("unexpected tool inventory")
