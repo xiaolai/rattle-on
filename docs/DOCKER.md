@@ -10,6 +10,10 @@ disk space**. The bundled examples passed with container memory limits of
 
 ## Run the demo
 
+Use the Docker Hub image below. Its tag identifies the bundled worker revision.
+The distribution adds the `demo` and `mcp` launchers to that worker. An older
+local build from the Git commit alone lacks these commands.
+
 ```sh
 docker run --rm --init --network none xiaolai/rattle-on:51dc076 demo
 ```

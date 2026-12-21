@@ -30,9 +30,11 @@ def child(argv, **streams):
         try:
             proc.wait(timeout=4)
         except subprocess.TimeoutExpired:
-            with suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
+            pass
+        # Descendants may still hold the MCP pipes after their leader exits.
+        with suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
 
 
 def exit_code(code):

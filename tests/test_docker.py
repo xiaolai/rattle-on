@@ -1,6 +1,7 @@
 """Exercise the image launchers with real subprocesses and disposable CLI stand-ins."""
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import sys
@@ -35,9 +36,15 @@ if ready:
 print(json.dumps(dict(v=1, ok=True, data=dict(worker='running' if ready else 'offline'))))
 """)
         self.program("rattle-mcp", """
+import os, signal, time
 from pathlib import Path
 assert Path('ready').exists()
-Path('bridge').touch()
+if os.getenv('STUBBORN') and os.fork() == 0:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    Path('descendant').touch()
+    time.sleep(10)
+    sys.exit(1)
+Path('bridge').write_text(str(os.getpid()))
 sys.stdout.write(sys.stdin.read())
 """)
         (self.root / "scripts").mkdir()
@@ -69,10 +76,10 @@ Path('checked').touch()
         with proc:
             out, err = proc.communicate(message, timeout=10)
         self.assertEqual(proc.returncode, code, err)
-        pid = self.root / "pid"
-        if pid.exists():
-            with self.assertRaises(ProcessLookupError):
-                os.kill(int(pid.read_text()), 0)
+        for pid in (self.root / "pid", self.root / "bridge"):
+            if pid.exists():
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(pid.read_text()), 0)
         return out, err
 
     def test_mcp_waits_for_readiness_and_preserves_stdio_until_eof(self):
@@ -82,14 +89,18 @@ Path('checked').touch()
         self.assertIn("worker diagnostic", err)
 
     def test_signal_stops_bridge_and_worker(self):
-        with self.launch("mcp") as proc:
+        with self.launch("mcp", STUBBORN="1") as proc:
             try:
                 deadline = time.monotonic() + 5
-                while not (self.root / "bridge").exists() and time.monotonic() < deadline:
+                while not (self.root / "descendant").exists() and time.monotonic() < deadline:
                     time.sleep(.02)
-                self.assertTrue((self.root / "bridge").exists())
+                self.assertTrue((self.root / "descendant").exists())
             finally:
                 proc.terminate()
+            # Leave stdin open. Even a stubborn grandchild must release stdout.
+            proc.wait(timeout=8)
+            self.assertTrue(select.select([proc.stdout], [], [], 1)[0])
+            self.assertEqual(proc.stdout.read(1), "")
             self.finish(proc, 128 + signal.SIGTERM)
 
     def test_worker_exit_fails_startup(self):
