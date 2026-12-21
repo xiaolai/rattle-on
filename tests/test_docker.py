@@ -39,12 +39,12 @@ print(json.dumps(dict(v=1, ok=True, data=dict(worker='running' if ready else 'of
 import os, signal, time
 from pathlib import Path
 assert Path('ready').exists()
+Path('bridge').write_text(str(os.getpid()))
 if os.getenv('STUBBORN') and os.fork() == 0:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     Path('descendant').touch()
     time.sleep(10)
     sys.exit(1)
-Path('bridge').write_text(str(os.getpid()))
 sys.stdout.write(sys.stdin.read())
 """)
         (self.root / "scripts").mkdir()
@@ -95,6 +95,7 @@ Path('checked').touch()
                 while not (self.root / "descendant").exists() and time.monotonic() < deadline:
                     time.sleep(.02)
                 self.assertTrue((self.root / "descendant").exists())
+                self.assertTrue((self.root / "bridge").read_text().isdigit())
             finally:
                 proc.terminate()
             # Leave stdin open. Even a stubborn grandchild must release stdout.

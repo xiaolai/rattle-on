@@ -19,6 +19,8 @@ docker run --rm --init --network none xiaolai/rattle-on:51dc076 demo
 
 Look for **`Demo passed`**. The demo proves the bundled `admission` rule, replays 256 cases in Python and Go, catches three deliberate mistakes in each language, and checks the MCP connection. Docker removes the container when it exits.
 
+If Docker can't find `demo` or starts the Python SDK's `mcp` command, [refresh the cached image](docs/DOCKER.md#refresh-the-cached-image).
+
 ### Connect over stdio
 
 Add this to a trusted MCP client's configuration. Each session starts its own temporary worker with full operator access. If the first download would exceed the client's startup timeout, run `docker pull xiaolai/rattle-on:51dc076` first.

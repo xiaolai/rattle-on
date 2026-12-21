@@ -24,6 +24,19 @@ Docker needs network access to download the image once. The container runs
 offline. On a disconnected host, [load an archive](#load-and-start-the-worker)
 and substitute `rattleon:local` for `xiaolai/rattle-on:51dc076`.
 
+### Refresh the cached image
+
+If a local build already uses the same tag, pull the published image and
+check that both launchers resolve under `/usr/local/bin`.
+
+```sh
+docker pull xiaolai/rattle-on:51dc076
+docker run --rm --init --network none xiaolai/rattle-on:51dc076 sh -ec 'command -v demo; command -v mcp'
+```
+
+The Docker Hub manifest tested with both commands is
+`sha256:6f3173dad542a636c596e6ad173bcf36429b263caa54277205186d8271f9d64c`.
+
 ## Connect a trusted coding agent
 
 Paste this into your MCP client's configuration. Each stdio session starts a
