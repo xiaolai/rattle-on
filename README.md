@@ -261,3 +261,9 @@ The worker runs on a trusted Linux host. It executes installed code within a sin
 - [HTTPS deployment](deploy/HTTP.md) covers TLS, the MCP service, and upgrades.
 - [Architecture and protocol](docs/DESIGN.md) describes the worker, jobs, and evidence.
 - [Acceptance criteria](docs/PRODUCT.md) explains how to evaluate the service.
+
+## License
+
+Rattle On’s original code and documentation are available under the [ISC License](LICENSE). You may use, copy, modify, and distribute them for any purpose, with or without a fee. Keep the copyright and permission notices in all copies.
+
+Upstream Rattle and other third-party components in the Docker image retain their own licenses.
