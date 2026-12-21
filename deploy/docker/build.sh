@@ -11,7 +11,7 @@ trap 'rm -rf "$context"' EXIT
 mkdir "$context/app"
 git archive HEAD rattlectl targets.json adapters rattle_server verification/{access,audit,design} \
     mcp_bridge/bridge.py scripts/smoke_{worker,stdio}.py | tar -x -C "$context/app"
-git archive HEAD deploy/docker/{Dockerfile,compiler.sha256} mcp_bridge/{pyproject.toml,uv.lock} | tar -x -C "$context"
+git archive HEAD deploy/docker/{Dockerfile,compiler.sha256,launch.py} mcp_bridge/{pyproject.toml,uv.lock} | tar -x -C "$context"
 mv "$context"/deploy/docker/* "$context/"
 uv export --project "$context/mcp_bridge" --frozen --no-dev --no-emit-project --no-header > "$context/requirements.txt"
 install -m 755 "$upstream/rattle/build/rattle" "$context/rattle"

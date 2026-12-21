@@ -8,11 +8,46 @@ disk space**. The bundled examples passed with container memory limits of
 > Use Rattle On only for trusted development. Keep it out of production and
 > never run untrusted code through it. Upstream Rattle is an unaudited research preview.
 
-## Pull from Docker Hub and start the worker
+## Run the demo
 
-The image includes the compiled Rattle toolchain, worker, examples and MCP
-bridge. Pull the pinned tag while online. A `latest` tag is also planned.
-For a disconnected host, [load an archive instead](#load-and-start-the-worker).
+```sh
+docker run --rm --init --network none xiaolai/rattle-on:51dc076 demo
+```
+
+Look for **`Demo passed`**. The demo proves the bundled `admission` rule, replays 256 cases in Python and Go, catches three deliberate mistakes in each language, and checks the MCP connection. Docker removes the container when it exits.
+
+Docker needs network access to download the image once. The container runs
+offline. On a disconnected host, [load an archive](#load-and-start-the-worker)
+and substitute `rattleon:local` for `xiaolai/rattle-on:51dc076`.
+
+## Connect a trusted coding agent
+
+Paste this into your MCP client's configuration. Each stdio session starts a
+fresh worker. Jobs and results disappear when the container exits.
+
+```json
+{
+  "mcpServers": {
+    "rattle": {
+      "command": "docker",
+      "args": ["run", "--rm", "-i", "--init", "--network", "none", "xiaolai/rattle-on:51dc076", "mcp"]
+    }
+  }
+}
+```
+
+If the client times out during the first download, run
+`docker pull xiaolai/rattle-on:51dc076` before reconnecting.
+Keep `-i` for stdin and omit `-t` so terminal formatting stays out of the protocol.
+
+This connection has full worker operator access. Use it only with trusted
+clients and reviewed projects. Never give untrusted clients Docker access.
+For scoped credentials, see [delegated access](SELF-HOSTING.md#delegation-and-auditing).
+
+## Start a persistent worker
+
+Omit the image command to run the default worker. Mount a named volume
+to keep jobs and results across sessions.
 
 ```sh
 docker pull xiaolai/rattle-on:51dc076
@@ -51,25 +86,9 @@ Use the same prefix for the other [CLI examples](SELF-HOSTING.md#cli-walkthrough
 echo '{"v":1,"op":"targets"}' | docker exec -i rattleon rattlectl
 ```
 
-## Connect a trusted coding agent
-
-Configure a local stdio client to run `docker exec -i rattleon rattle-mcp`.
-Keep `-i` for stdin and omit `-t` so terminal formatting stays out of the protocol.
-
-```json
-{
-  "mcpServers": {
-    "rattle": {
-      "command": "docker",
-      "args": ["exec", "-i", "rattleon", "rattle-mcp"]
-    }
-  }
-}
-```
-
-This connection has full worker operator access. Use it only with trusted
-clients and reviewed projects. Never give untrusted clients Docker access.
-For scoped credentials, see [delegated access](SELF-HOSTING.md#delegation-and-auditing).
+To connect your MCP client to this running worker, replace the `args` array
+in the [stdio configuration](#connect-a-trusted-coding-agent) with
+`["exec", "-i", "rattleon", "rattle-mcp"]`.
 
 ## Keep your results
 

@@ -13,24 +13,28 @@ Rattle On is a development server for engineers and coding agents. It uses [Ratt
 
 Use Docker on **native Linux x86-64 with AVX2** and allow **30 GB of free disk space**. The bundled examples passed with container memory limits of 4 GiB and 8 GiB. Other workloads may need more memory.
 
-Pull the pinned image from Docker Hub, then run the worker offline. A `latest` tag is also planned.
-
 ```sh
-docker pull xiaolai/rattle-on:51dc076
-docker run -d --name rattleon --network none --init \
-  -v rattleon-state:/home/worker/.local/state/rattle-server \
-  xiaolai/rattle-on:51dc076
-docker inspect --format '{{.State.Health.Status}}' rattleon
+docker run --rm --init --network none xiaolai/rattle-on:51dc076 demo
 ```
 
-Repeat `docker inspect` until it prints `healthy`. Then generate a fresh proof for the bundled example and test the MCP connection.
+Look for **`Demo passed`**. The demo proves the bundled `admission` rule, replays 256 cases in Python and Go, catches three deliberate mistakes in each language, and checks the MCP connection. Docker removes the container when it exits.
 
-```sh
-docker exec rattleon python3 scripts/smoke_worker.py rattlectl
-docker exec rattleon python3 scripts/smoke_stdio.py
+### Connect over stdio
+
+Add this to a trusted MCP client's configuration. Each session starts its own temporary worker with full operator access. If the first download would exceed the client's startup timeout, run `docker pull xiaolai/rattle-on:51dc076` first.
+
+```json
+{
+  "mcpServers": {
+    "rattle": {
+      "command": "docker",
+      "args": ["run", "--rm", "-i", "--init", "--network", "none", "xiaolai/rattle-on:51dc076", "mcp"]
+    }
+  }
+}
 ```
 
-For MCP over stdio, configure a trusted client to run `docker exec -i rattleon rattle-mcp`. See the [client configuration](docs/DOCKER.md#connect-a-trusted-coding-agent) or [load an archive offline](docs/DOCKER.md#load-and-start-the-worker).
+To keep jobs and results across sessions, [start a persistent worker](docs/DOCKER.md#start-a-persistent-worker). For a disconnected machine, [load an archive](docs/DOCKER.md#load-and-start-the-worker).
 
 ## Why Rattle On?
 
@@ -201,6 +205,8 @@ On a subset of six bugs, we reduced the number of observations per revision from
 Before moving a test out of the fast suite, ask which failure would slip through without it. In the queue example, that question tells you to keep the second poll.
 
 ## Connect a coding agent
+
+For local Docker sessions, [connect over stdio](#connect-over-stdio).
 
 If your operator already runs Rattle On, use an MCP client that supports **Streamable HTTP** and bearer authentication. The client needs network access and a trusted TLS certificate for the endpoint. It can run without a local installation of Rattle, Python, or SSH.
 

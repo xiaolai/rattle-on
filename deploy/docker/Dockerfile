@@ -37,6 +37,10 @@ USER root
 RUN ln -s /opt/rattleon/rattlectl /usr/local/bin/rattlectl \
  && printf '#!/bin/sh\nexec python3 /opt/rattleon/mcp_bridge/bridge.py\n' > /usr/local/bin/rattle-mcp \
  && chmod 755 /usr/local/bin/rattle-mcp
+# Prefer the bundled launcher over the MCP SDK's unrelated console script.
+ENV PATH=/usr/local/bin:$PATH
+COPY --chmod=755 launch.py /usr/local/bin/demo
+RUN ln -s demo /usr/local/bin/mcp
 USER worker
 HEALTHCHECK --interval=10s --timeout=5s --start-period=5s \
   CMD echo '{"v":1,"op":"doctor"}' | rattlectl | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin)["data"]["worker"] != "running")'

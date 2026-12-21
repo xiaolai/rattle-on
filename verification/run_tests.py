@@ -6,7 +6,7 @@ import sys
 import unittest
 
 REQUIRED = {
-    "server": "auth candidate identifiers install replay service smoke_worker spool upstream verification",
+    "server": "auth candidate docker identifiers install replay service smoke_worker spool upstream verification",
     "mcp": "bridge http pools",
 }
 
