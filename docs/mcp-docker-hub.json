@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "rattle": {
+      "command": "docker",
+      "args": ["run", "--rm", "-i", "--init", "--network", "none", "xiaolai/rattle-on:51dc076", "mcp"]
+    }
+  }
+}
