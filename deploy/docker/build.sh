@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Assemble a narrow context from committed inputs. Never send a host checkout to Docker.
 set -euo pipefail
+umask 022
+upstream=$(realpath "${1:?usage: build.sh UPSTREAM_REPOSITORY BAZEL_BINARY}")
+bazel=$(realpath "${2:?missing Bazel binary}")
 cd "$(dirname "$0")/../.."
-upstream=${1:?usage: build.sh UPSTREAM_REPOSITORY BAZEL_BINARY}
-bazel=${2:?missing Bazel binary}
 pin=3237c1496bb7566637d2bacf51c67d8c984d4e56
 context=$(mktemp -d)
 trap 'rm -rf "$context"' EXIT
@@ -18,6 +19,6 @@ install -m 755 "$bazel" "$context/bazel"
 # The detached shallow checkout needs just the pinned commit and its tree.
 {
     echo "$pin"
-    git -C "$upstream" rev-list --objects --no-object-names "$pin^{tree}"
-} | git -C "$upstream" pack-objects --stdout > "$context/source.pack"
+    git --no-replace-objects -C "$upstream" rev-list --objects --no-object-names "$pin^{tree}"
+} | git --no-replace-objects -C "$upstream" pack-objects --stdout > "$context/source.pack"
 docker build --platform linux/amd64 --tag rattleon:local "$context"

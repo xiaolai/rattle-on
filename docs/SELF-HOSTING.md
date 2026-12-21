@@ -2,6 +2,8 @@
 
 Run the worker on a trusted Linux development host. Keep the Rattle toolchain outside your production application. Review every installed target and adapter before allowing agents to run it.
 
+If you have the bundled image, [run the worker with Docker](DOCKER.md) and connect over stdio. The setup below covers a native installation with systemd.
+
 [Worker setup](#operating-the-worker) · [Toolchain pinning](#pinned-worker) · [CLI walkthrough](#cli-walkthrough) · [Project registration](#register-a-trusted-project) · [Delegated access](#delegation-and-auditing) · [HTTPS setup](../deploy/HTTP.md)
 
 ## Operating the worker

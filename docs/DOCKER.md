@@ -1,0 +1,105 @@
+# Run Rattle On offline with Docker
+
+Use a trusted **Linux x86-64 host with AVX2** and Docker. The image includes
+the compiled Rattle toolchain, Rattle On worker, examples and MCP bridge.
+It runs as a non-root user and needs no published ports or network access.
+
+## Load and start the worker
+
+Get `rattleon.tar.gz` and its checksum from a trusted distributor. From the
+directory containing both files, run the following commands. Stop if the
+checksum fails. Loading the archive replaces any existing `rattleon:local` tag.
+
+```sh
+sha256sum -c rattleon.tar.gz.sha256 && docker load -i rattleon.tar.gz
+```
+
+```sh
+docker run -d --name rattleon --network none --init \
+  -v rattleon-state:/home/worker/.local/state/rattle-server \
+  rattleon:local
+docker inspect --format '{{.State.Health.Status}}' rattleon
+```
+
+Repeat the inspection until it reports `healthy`. If the worker exits or
+stays unhealthy, check `docker logs rattleon` and confirm the host exposes
+AVX2 with `grep -qw avx2 /proc/cpuinfo && echo AVX2`.
+
+## Prove the example
+
+The health check only confirms the worker is running. To exercise the
+compiler and test the MCP connection, run both checks.
+
+```sh
+docker exec rattleon python3 scripts/smoke_worker.py rattlectl
+docker exec rattleon python3 scripts/smoke_stdio.py
+```
+
+The first check generates a fresh proof for `admission`, replays 256 cases
+each in Python and Go, and detects three deliberate mistakes per language.
+The second checks the MCP tool inventory and calls `rattle_doctor`.
+
+To list installed targets, pipe a single JSON request into the CLI.
+Use the same prefix for the other [CLI examples](SELF-HOSTING.md#cli-walkthrough).
+
+```sh
+echo '{"v":1,"op":"targets"}' | docker exec -i rattleon rattlectl
+```
+
+## Connect a trusted coding agent
+
+Configure a local stdio client to run `docker exec -i rattleon rattle-mcp`.
+Keep `-i` for stdin and omit `-t` so terminal formatting stays out of the protocol.
+
+```json
+{
+  "mcpServers": {
+    "rattle": {
+      "command": "docker",
+      "args": ["exec", "-i", "rattleon", "rattle-mcp"]
+    }
+  }
+}
+```
+
+This connection has full worker operator access. Use it only with trusted
+clients and reviewed projects. Never give untrusted clients Docker access.
+For scoped credentials, see [delegated access](SELF-HOSTING.md#delegation-and-auditing).
+
+## Keep your results
+
+Use `docker stop rattleon` and `docker start rattleon` to pause and resume
+the worker. To replace it, stop it, run `docker rm rattleon` and repeat the
+start command with the same named volume. The volume retains jobs and
+results until you remove it. Run only one worker against it at a time,
+back it up before upgrades and monitor disk space. There is no automatic pruning.
+
+## Build and check a distribution archive
+
+Maintainers need a native Linux amd64 AVX2 builder with Docker BuildKit,
+Git, Bash, Python 3, uv, and network access for package downloads. Start
+from a reviewed Rattle repository containing commit
+`3237c1496bb7566637d2bacf51c67d8c984d4e56` and its prebuilt
+`rattle/build/rattle`. Supply the Linux x86-64 Bazel 9.3.1 executable,
+not a Bazelisk launcher. Both binaries must match the checked-in SHA-256
+pins. A different bootstrap can produce a different digest. Review new
+binaries and update the pins deliberately before rebuilding.
+
+Run from the Rattle On repository root. The builder reads committed files
+from HEAD and packs just the pinned upstream Git objects. It never copies
+an installed worker's state, personal build caches or Git configuration.
+The warm-up compiles the bundled example with the runtime user's Bazel
+cache. The offline test uses a new disposable container with no volumes.
+
+```sh
+set -euo pipefail
+deploy/docker/build.sh /path/to/upstream /path/to/bazel
+deploy/docker/smoke.sh rattleon:local
+docker save rattleon:local | gzip -1 > rattleon.tar.gz
+sha256sum rattleon.tar.gz > rattleon.tar.gz.sha256
+```
+
+Before public distribution, review redistribution terms for all bundled
+components. The upstream licenses and notices remain in `/opt/upstream`.
+The optional upstream tracker is absent, so `version` may report
+`unavailable` even after the proof passes.

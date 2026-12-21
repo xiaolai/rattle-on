@@ -73,6 +73,8 @@ Those eight yes-or-no checks give **256 possible combinations**. The [independen
 
 ### Quick start
 
+To generate a fresh proof on Linux x86-64 with AVX2, [run the Docker image offline](docs/DOCKER.md). It includes the compiled Rattle toolchain and the Rattle On worker.
+
 From the repository root, try the same four inputs with either implementation. This takes only Python 3 or Go 1.22+ and requires no running server.
 
 ```sh
