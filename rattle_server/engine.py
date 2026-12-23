@@ -140,10 +140,10 @@ def _operator_adapter_options(cfg, adapter_name):
         raise ValueError("invalid allow_build_rs")
     cargo_dir = os.environ.get("RATTLE_CARGO_TARGET_DIR", "").strip()
     if cargo_dir:
-        target_dir = Path(cargo_dir)
+        target_dir = Path(cargo_dir).resolve()
     else:
         state_dir = Path(os.environ.get("RATTLE_STATE", str(Path.home() / ".local/state/rattle-server")))
-        target_dir = state_dir / "cargo-target"
+        target_dir = (state_dir / "cargo-target").resolve()
     return allow_build_rs, target_dir
 
 

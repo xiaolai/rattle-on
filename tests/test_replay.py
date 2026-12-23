@@ -345,9 +345,13 @@ class ReplayTest(unittest.TestCase):
             self.assertTrue(target_dir.is_dir())
             self.assertTrue(any(target_dir.rglob("rattle-cli")))
 
-            # Second run reuses the exact same warm CARGO_TARGET_DIR subdir.
+            # Second run reuses the exact same warm CARGO_TARGET_DIR subdir and
+            # never reuses a stale mutant binary even when source mtimes are old.
             subdirs = list(target_dir.iterdir())
             self.assertEqual(len(subdirs), 1)
+            self.assertTrue((subdirs[0] / ".rattle-cargo.lock").is_file())
+            import os as _os
+            _os.utime(ws / "crates/core/src/lib.rs", (1_600_000_000, 1_600_000_000))
             report = replay.audit(ws, vectors, cargo_target_dir=target_dir)
             self.assertTrue(report["baseline_ran"])
             self.assertTrue(report["baseline_matched"])
@@ -463,6 +467,18 @@ class ReplayTest(unittest.TestCase):
             with self.assertRaisesRegex(replay.BuildError, "package.build disallowed"):
                 replay.run(ws, vectors, cargo_target_dir=target_dir)
             core_toml.write_text(orig_core_toml)
+
+            # [lib] proc-macro = true rejected unless operator allows it.
+            core_toml.write_text(orig_core_toml + "\n[lib]\nproc-macro = true\n")
+            with self.assertRaisesRegex(replay.BuildError, "proc-macro disallowed"):
+                replay.run(ws, vectors, cargo_target_dir=target_dir)
+            core_toml.write_text(orig_core_toml)
+
+            # Nested crate target/ directory rejected.
+            (ws / "crates/core/target").mkdir()
+            with self.assertRaisesRegex(ValueError, "must not contain target/"):
+                replay.run(ws, vectors, cargo_target_dir=target_dir)
+            (ws / "crates/core/target").rmdir()
 
             # Escaping path dependency rejected.
             cli_toml = ws / "crates/cli/Cargo.toml"

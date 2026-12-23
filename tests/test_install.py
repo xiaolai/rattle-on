@@ -141,6 +141,7 @@ class InstallerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._shim_dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._shim_dir.cleanup)
         cc = shutil.which("cc")
         if sys.platform == "darwin" and cc:
             src = Path(cls._shim_dir.name) / "shim.c"
@@ -149,10 +150,6 @@ class InstallerTests(unittest.TestCase):
             res = subprocess.run([cc, "-O2", "-o", str(out), str(src)], capture_output=True)
             if res.returncode == 0:
                 cls.shim_bin = str(out)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._shim_dir.cleanup()
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
