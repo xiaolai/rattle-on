@@ -63,7 +63,7 @@ Path('checked').touch()
 
     def program(self, name, body):
         path = self.root / name
-        path.write_text("#!/usr/bin/env python3\nimport sys\n" + body)
+        path.write_text(f"#!{sys.executable}\nimport sys\n" + body)
         path.chmod(0o755)
 
     def launch(self, mode, **env):

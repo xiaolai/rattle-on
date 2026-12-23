@@ -25,7 +25,7 @@ links=$(find "$release"/{rattle_server,adapters,verification/design,verification
     die "Incomplete worker package: cannot inspect dependencies"
 [[ -z $links ]] || die "Incomplete worker package: symlinked dependency"
 for required in scripts/auth.py rattle_server/{__init__,auth,engine,replay,service,spool,upstream}.py targets.json \
-    adapters/{access,python,go}/adapter.json adapters/{access,python}/policy.py adapters/go/main.go \
+    adapters/{access,python,go,rust}/adapter.json adapters/{access,python}/policy.py adapters/go/main.go adapters/rust/main.rs \
     verification/{design,access}/{atlas/README.md,prove.py,oracle.py,proof_receipt.json,vectors.json,vectors.json.sha256,rattle/BUILD.bazel,rattle/src/main.rt,rattle/proofs/Lib.antt}; do
     [[ ! -L "$release/$required" && -f "$release/$required" && -s "$release/$required" ]] || die "Incomplete worker package: $required"
 done

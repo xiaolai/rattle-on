@@ -1,7 +1,7 @@
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 RUN test "$(dpkg --print-architecture)" = amd64 && grep -qw avx2 /proc/cpuinfo \
  && apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates git g++ golang-go python3-venv unzip zip \
+      ca-certificates cargo git g++ golang-go python3-venv rustc unzip zip \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 10001 worker \
  && install -d -o worker -g worker /opt/upstream /home/worker/.local/state/rattle-server

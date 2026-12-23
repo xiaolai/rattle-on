@@ -94,7 +94,7 @@ def main():
         if mode == "mcp":
             run(worker, ["rattle-mcp"])
             return
-        print("Proving admission and verifying Python and Go adapters...", flush=True)
+        print("Proving admission and verifying Python, Go, and Rust adapters...", flush=True)
         run(worker, [sys.executable, "scripts/smoke_worker.py", "rattlectl"])
         print("Checking MCP tools and worker status over stdio...", flush=True)
         run(worker, [sys.executable, "scripts/smoke_stdio.py"])

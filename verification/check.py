@@ -20,8 +20,9 @@ EXTRA_TOOL_DIRS = (
 
 def _ensure_tool_path() -> None:
     parts = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
-    prefix = [d for d in EXTRA_TOOL_DIRS if d not in parts and Path(d).is_dir()]
-    os.environ["PATH"] = os.pathsep.join([*prefix, *parts])
+    # Append missing fallback tool dirs so shims (e.g. ~/.pyenv/shims) never hijack existing PATH entries.
+    suffix = [d for d in EXTRA_TOOL_DIRS if d not in parts and Path(d).is_dir()]
+    os.environ["PATH"] = os.pathsep.join([*parts, *suffix])
 
 
 def _resolve_tool(name: str) -> str:
@@ -59,6 +60,7 @@ AUDIT_RECEIPT = "b2f34c2889a2bb8a60cb42817e2cd87c2a77378f7636b5e6941d28f6123e42b
 CONTROLS = {
     "python": {"skip-controls", "skip-mutants", "skip-freeze"},
     "go": {"skip-oracle", "skip-real", "skip-replay"},
+    "rust": {"skip-oracle", "skip-real", "skip-replay"},
 }
 
 
@@ -149,7 +151,7 @@ def main():
     for language, required in CONTROLS.items():
         adapter = ROOT / "adapters" / language
         manifest = json.loads((adapter / "adapter.json").read_text())
-        source = {"python": "policy.py", "go": "main.go"}[language]
+        source = {"python": "policy.py", "go": "main.go", "rust": "main.rs"}[language]
         if manifest["language"] != language or manifest["source"] != source:
             raise ValueError(f"{language} adapter no longer targets {source}")
         killed = replay.run(adapter, vectors)

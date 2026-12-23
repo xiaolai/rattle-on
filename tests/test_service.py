@@ -413,6 +413,72 @@ class Admission(unittest.TestCase):
             self.assertNotEqual(p.returncode, 0)
             self.assertFalse(json.loads(p.stdout)["ok"])
 
+    def test_rust_verify_and_audit_and_build_failed_propagation(self):
+        self.db.finish(self.job, 1, result=self.design)
+        verify_req = dict(self.verify, adapter="rust")
+        verify_req.update(engine.identity(verify_req))
+        with tempfile.TemporaryDirectory() as tmp:
+            v_res = engine.execute(verify_req, self.design, Path(tmp))
+        self.assertEqual(v_res["verdict"], "VERIFIED")
+        self.assertEqual(sorted(v_res["killed"]), ["skip-oracle", "skip-real", "skip-replay"])
+
+        audit_req = dict(self.verify, op="audit", adapter="rust")
+        audit_req.update(engine.identity(audit_req))
+        with tempfile.TemporaryDirectory() as tmp:
+            a_res = engine.execute(audit_req, self.design, Path(tmp))
+        self.assertEqual(a_res["verdict"], "AUDITED")
+        self.assertEqual(a_res["audit_verdict"], "AUDIT_CLEAN")
+        self.assertTrue(a_res["can_certify_core"])
+        self.assertEqual(a_res["build_failed"], [])
+        self.assertEqual(a_res["build_failed_witnesses"], {})
+
+        # build_failed mutants must fail closed (AUDIT_FAILED, can_certify_core=False).
+        lock = {"cases": [11], "count": 1, "regression_vectors_sha256": "0" * 64}
+        witness = {"case": 11, "expected": [11, 0, 0], "observed": None, "total_differences": 0, "error": "rustc failed"}
+        fake = dict(
+            baseline_ran=True, baseline_matched=True, cases=256, mismatch_count=0,
+            counterexamples=[], killed=["skip-oracle", "skip-real"], survived=[],
+            build_failed=["skip-replay"],
+            mutation_witnesses={
+                "skip-oracle": {"case": 11, "expected": [11, 0, 0], "observed": [11, 1, 0], "total_differences": 1},
+                "skip-real": {"case": 223, "expected": [223, 1, 0], "observed": [223, 1, 1], "total_differences": 1},
+            },
+            surviving_witnesses={},
+            build_failed_witnesses={"skip-replay": witness},
+            regression_lock=lock,
+        )
+        with tempfile.TemporaryDirectory() as tmp, patch.object(engine.replay, "audit", return_value=fake):
+            failed = engine.execute(audit_req, self.design, Path(tmp))
+        self.assertEqual(failed["verdict"], "AUDIT_FAILED")
+        self.assertFalse(failed["can_certify_core"])
+        self.assertEqual(failed["build_failed"], ["skip-replay"])
+        self.assertEqual(failed["survived"], [])
+        self.assertIn("skip-replay", failed["build_failed_witnesses"])
+
+        # Unexpected build_failed_witnesses entry when all mutants are killed triggers AUDIT_INVALID_INPUT.
+        bad_fake = dict(
+            fake,
+            killed=["skip-oracle", "skip-real", "skip-replay"],
+            build_failed=[],
+            mutation_witnesses={
+                **fake["mutation_witnesses"],
+                "skip-replay": {"case": 191, "expected": [191, 1, 0], "observed": [191, 1, 1], "total_differences": 1},
+            },
+            build_failed_witnesses={"skip-replay": witness},
+        )
+        with tempfile.TemporaryDirectory() as tmp, patch.object(engine.replay, "audit", return_value=bad_fake):
+            invalid = engine.execute(audit_req, self.design, Path(tmp))
+        self.assertEqual(invalid["verdict"], "AUDIT_FAILED")
+        self.assertEqual(invalid["audit_verdict"], "AUDIT_INVALID_INPUT")
+
+        # Operator allow_build_rs config validation.
+        self.assertEqual(engine._operator_adapter_options({}, "rust")[0], False)
+        self.assertEqual(engine._operator_adapter_options({"allow_build_rs": True}, "rust")[0], True)
+        self.assertEqual(engine._operator_adapter_options({"allow_build_rs": {"rust": True}}, "go")[0], False)
+        self.assertEqual(engine._operator_adapter_options({"allow_build_rs": {"rust": True}}, "rust")[0], True)
+        with self.assertRaisesRegex(ValueError, "invalid allow_build_rs"):
+            engine._operator_adapter_options({"allow_build_rs": "yes"}, "rust")
+
     def test_worker_errors_are_actionable(self):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder)/"jobs.db").mkdir()

@@ -15,6 +15,7 @@ DIGEST = "bff26d69139bb79da4f44fe022cc28608e73217b1446395409f1160c422009c2"
 MUTANTS = {
     "python": ["skip-controls", "skip-mutants", "skip-freeze"],
     "go": ["skip-oracle", "skip-real", "skip-replay"],
+    "rust": ["skip-oracle", "skip-real", "skip-replay"],
 }
 
 

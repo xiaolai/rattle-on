@@ -130,6 +130,23 @@ def check_toolchain():
             raise ValueError("dirty prover checkout")
 
 
+def _operator_adapter_options(cfg, adapter_name):
+    allow_cfg = cfg.get("allow_build_rs", False)
+    if isinstance(allow_cfg, dict):
+        allow_build_rs = allow_cfg.get(adapter_name, False)
+    else:
+        allow_build_rs = allow_cfg
+    if type(allow_build_rs) is not bool:
+        raise ValueError("invalid allow_build_rs")
+    cargo_dir = os.environ.get("RATTLE_CARGO_TARGET_DIR", "").strip()
+    if cargo_dir:
+        target_dir = Path(cargo_dir)
+    else:
+        state_dir = Path(os.environ.get("RATTLE_STATE", str(Path.home() / ".local/state/rattle-server")))
+        target_dir = state_dir / "cargo-target"
+    return allow_build_rs, target_dir
+
+
 def execute(req, design, tmp):
     if req["op"] not in {"verify", "predesign", "audit"}:
         raise ValueError("unknown operation")
@@ -151,27 +168,37 @@ def execute(req, design, tmp):
         check_design(req, result)
     elif req["op"] == "audit":
         check_design(req, design)
+        allow_build_rs, cargo_target_dir = _operator_adapter_options(cfg, req["adapter"])
         src = shutil.copytree(ROOT / cfg["adapters"][req["adapter"]], tmp / "impl", ignore=shutil.ignore_patterns("__pycache__"))
         if tree(src) != req["adapter_hash"]:
             raise ValueError("adapter drift")
-        report = replay.audit(src, design["vectors"])
+        report = replay.audit(
+            src,
+            design["vectors"],
+            allow_build_rs=allow_build_rs,
+            cargo_target_dir=cargo_target_dir,
+        )
         expected = req["required_mutants"]
         baseline_ran = bool(report.get("baseline_ran"))
         baseline_matched = bool(report.get("baseline_matched"))
         killed = list(report.get("killed", []))
         survived = list(report.get("survived", []))
+        build_failed = list(report.get("build_failed", []))
         mutation_witnesses = dict(report.get("mutation_witnesses", {}))
         surviving_witnesses = dict(report.get("surviving_witnesses", {}))
+        build_failed_witnesses = dict(report.get("build_failed_witnesses", {}))
         regression_lock = report.get("regression_lock")
         all_mutants_killed = (
             baseline_ran
             and not survived
+            and not build_failed
             and len(killed) == len(expected)
             and sorted(expected) == sorted(killed)
         )
         witnesses_complete = (
             set(mutation_witnesses) == set(killed)
             and set(surviving_witnesses) == set(survived)
+            and set(build_failed_witnesses) == set(build_failed)
             and isinstance(regression_lock, dict)
             and isinstance(regression_lock.get("cases"), list)
             and type(regression_lock.get("count")) is int
@@ -199,8 +226,10 @@ def execute(req, design, tmp):
             counterexamples=report["counterexamples"],
             killed=killed,
             survived=survived,
+            build_failed=build_failed,
             mutation_witnesses=mutation_witnesses,
             surviving_witnesses=surviving_witnesses,
+            build_failed_witnesses=build_failed_witnesses,
             regression_lock=regression_lock,
             vectors_sha256=design["proof"]["vectors_sha256"],
             scope="Registered mutants and frozen cases only",
@@ -210,10 +239,16 @@ def execute(req, design, tmp):
             result["error"] = report["error"]
     else:
         mask = check_design(req, design)
+        allow_build_rs, cargo_target_dir = _operator_adapter_options(cfg, req["adapter"])
         src = shutil.copytree(ROOT / cfg["adapters"][req["adapter"]], tmp / "impl", ignore=shutil.ignore_patterns("__pycache__"))
         if tree(src) != req["adapter_hash"]:
             raise ValueError("adapter drift")
-        killed = replay.run(src, design["vectors"])
+        killed = replay.run(
+            src,
+            design["vectors"],
+            allow_build_rs=allow_build_rs,
+            cargo_target_dir=cargo_target_dir,
+        )
         expected = req["required_mutants"]
         # replay.run raises on failed execution or unequal observations.
         mask |= 16 | 32 | 64

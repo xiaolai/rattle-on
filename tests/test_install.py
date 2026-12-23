@@ -5,7 +5,9 @@ import json
 import time
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -13,6 +15,65 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRIES = ("scripts/install.sh", "deploy/install.sh")
+_SHIM_SOURCE = r"""
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    const char *base = strrchr(argv[0], '/');
+    base = base ? base + 1 : argv[0];
+    int direct = strcmp(base, "shim") != 0;
+    const char *mode = direct ? base : (argc > 1 ? argv[1] : "");
+    int arg0 = direct ? 1 : 2;
+    if (strcmp(mode, "flock") == 0) {
+        if (argc <= arg0 + 1) return 2;
+        return flock(atoi(argv[arg0 + 1]), LOCK_EX | LOCK_NB) == 0 ? 0 : 1;
+    }
+    if (strcmp(mode, "mv") == 0) {
+        if (argc <= arg0 + 2) return 2;
+        return rename(argv[arg0 + 1], argv[arg0 + 2]) == 0 ? 0 : 1;
+    }
+    if (strcmp(mode, "readlink") == 0) {
+        if (argc > arg0 + 1 && strcmp(argv[arg0], "-f") == 0) {
+            char buf[PATH_MAX];
+            if (!realpath(argv[arg0 + 1], buf)) return 1;
+            puts(buf);
+            return 0;
+        }
+        argv[arg0 - 1] = "/usr/bin/readlink";
+        execv("/usr/bin/readlink", &argv[arg0 - 1]);
+        return 127;
+    }
+    if (strcmp(mode, "ln") == 0) {
+        char **args = malloc((size_t)(argc + 1) * sizeof(char *));
+        if (!args) return 127;
+        int out = 0;
+        args[out++] = "/bin/ln";
+        if (argc > arg0 && strcmp(argv[arg0], "-sT") == 0) {
+            args[out++] = "-s";
+            for (int i = arg0 + 1; i < argc; i++) args[out++] = argv[i];
+        } else {
+            for (int i = arg0; i < argc; i++) args[out++] = argv[i];
+        }
+        args[out] = NULL;
+        execv("/bin/ln", args);
+        return 127;
+    }
+    if (strcmp(mode, "timeout") == 0) {
+        int idx = arg0;
+        if (idx < argc && strcmp(argv[idx], "-k") == 0) idx += 2;
+        idx += 1;
+        if (idx >= argc) return 2;
+        execvp(argv[idx], &argv[idx]);
+        return 127;
+    }
+    return 2;
+}
+"""
 
 MANAGER = """set -eu
 shift # --user
@@ -75,6 +136,24 @@ esac
 
 
 class InstallerTests(unittest.TestCase):
+    shim_bin = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls._shim_dir = tempfile.TemporaryDirectory()
+        cc = shutil.which("cc")
+        if sys.platform == "darwin" and cc:
+            src = Path(cls._shim_dir.name) / "shim.c"
+            out = Path(cls._shim_dir.name) / "shim"
+            src.write_text(_SHIM_SOURCE)
+            res = subprocess.run([cc, "-O2", "-o", str(out), str(src)], capture_output=True)
+            if res.returncode == 0:
+                cls.shim_bin = str(out)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._shim_dir.cleanup()
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -111,22 +190,32 @@ class InstallerTests(unittest.TestCase):
         self.clock = self.home / "clock"
         self.clock.write_text("sleep() { SECONDS=$((SECONDS + 4)); }\n")
         # Adapt the Linux-only utilities for macOS test runners.
-        for name, body in {
-            "systemctl": MANAGER,
-            "timeout": 'if [[ $1 == -k ]]; then shift 2; fi; shift; exec "$@"',
-            "flock": """exec python3 -S - "$2" <<'PYTHON'
+        if self.shim_bin:
+            for name in ("timeout", "ln", "mv", "readlink"):
+                (self.bin / name).symlink_to(self.shim_bin)
+            # Keep flock as a bash script so test_second_inspection can inject a hook.
+            wrappers = {
+                "systemctl": MANAGER,
+                "flock": f'exec "{self.shim_bin}" flock "$@"',
+            }
+        else:
+            wrappers = {
+                "systemctl": MANAGER,
+                "timeout": 'if [[ $1 == -k ]]; then shift 2; fi; shift; exec "$@"',
+                "flock": """exec python3 -S - "$2" <<'PYTHON'
 import fcntl, sys
 try:
     fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError:
     sys.exit(1)
 PYTHON""",
-            "ln": 'if [[ $1 == -sT ]]; then shift; exec /bin/ln -s "$@"; fi; exec /bin/ln "$@"',
-            "mv": 'exec python3 -S -c \'import os,sys; os.replace(*sys.argv[1:])\' "$2" "$3"',
-            "readlink": 'if [[ $1 == -f ]]; then exec python3 -S -c \'import os,sys; print(os.path.realpath(sys.argv[1]))\' "$2"; fi; exec /usr/bin/readlink "$@"',
-        }.items():
+                "ln": 'if [[ $1 == -sT ]]; then shift; exec /bin/ln -s "$@"; fi; exec /bin/ln "$@"',
+                "mv": 'exec python3 -S -c \'import os,sys; os.replace(*sys.argv[1:])\' "$2" "$3"',
+                "readlink": 'if [[ $1 == -f ]]; then exec python3 -S -c \'import os,sys; print(os.path.realpath(sys.argv[1]))\' "$2"; fi; exec /usr/bin/readlink "$@"',
+            }
+        for name, body in wrappers.items():
             exe = self.bin / name
-            exe.write_text("#!/bin/bash\n" + body)
+            exe.write_text("#!/bin/bash\n" + body + "\n")
             exe.chmod(0o700)
 
     def invoke(self, entry, query="none", fail=True, activity="active", enablement="enabled"):
@@ -270,7 +359,8 @@ PYTHON""",
 
     def test_incomplete_package_rejected_before_selection(self):
         dependencies = ["scripts/auth.py", "targets.json", "adapters/access/policy.py", "adapters/python/policy.py",
-                        "adapters/go/main.go", "adapters/go/adapter.json", "adapters/access/adapter.json",
+                        "adapters/go/main.go", "adapters/go/adapter.json", "adapters/rust/main.rs",
+                        "adapters/rust/adapter.json", "adapters/access/adapter.json",
                         "adapters/python/adapter.json", "verification/design/prove.py",
                         "verification/access/proof_receipt.json", "verification/design/rattle/src/main.rt"]
         dependencies.extend(f"rattle_server/{module}.py" for module in
