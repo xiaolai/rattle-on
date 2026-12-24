@@ -5,6 +5,9 @@ All notable changes to Rattle On are documented in this file.
 ## 2026-12-24
 
 ### Added
+- **Local multi-package Go module runner & evidence binding (`057c018`, `#3027`):**
+  - Added opt-in `.rattleon/project.json` project configuration, local multi-package Go module runner, and driver boundary checks (`rattle_server/go_module.py`, `client/project.py`, `client/runner.py`).
+  - Added versioned evidence report builder (`client/report.py`) with required-scenario validation, model/oracle/source SHA binding, and drift checks (`tests/test_go_module.py`, `tests/test_project_evidence.py`, `tests/test_project_runner.py`).
 - **First-class Rust and Cargo replay adapters (`#2915`):**
   - Added bundled Rust `admission` adapter (`adapters/rust/adapter.json`, `adapters/rust/main.rs`) and registered `"rust"` in `targets.json`, `scripts/install.sh`, and `scripts/smoke_worker.py` (256 cases and 3 mutants: `skip-oracle`, `skip-real`, `skip-replay`).
   - Added unified replay execution (`rattle_server/replay.py`) supporting both single-file `rustc` and Cargo crate/workspace adapters (`Cargo.toml` / `Cargo.lock` with `--offline` safety).
@@ -14,6 +17,8 @@ All notable changes to Rattle On are documented in this file.
 - **Changelog:** Added `CHANGELOG.md` in the repository root.
 
 ### Changed
+- **Audit `proof_delta` attribution & self-verification summary (`9919ccb`, `#3027`):**
+  - Added explicit `proof_delta` tracking, `audit_reason`, `baseline_stage`, and `kill_rate` reporting across `rattle_server/service.py` and `rattle_server/engine.py`, and updated `README.md` to reflect 64 audit verdict cases and 20 source mutations.
 - **Fail-closed `build_failed` status (`#2915`):** Separated compiler/build failures (`build_failed`) from surviving mutants (`survived`) across `rattle_server/replay.py` and `rattle_server/service.py`.
 - **Cargo build hardening (`#2915`):**
   - Added file locking on the shared `CARGO_TARGET_DIR` outside `engine.py:tree()` and resolved target directories cleanly (`rattle_server/engine.py`, `rattle_server/replay.py`).
@@ -21,6 +26,8 @@ All notable changes to Rattle On are documented in this file.
   - Bounded captured `stderr` output during replay builds and persisted the incremental `mtime` floor.
 
 ### Fixed
+- **Mutation diagnostics & inconclusive/not-run partitioning (`9919ccb`, `#3027`):**
+  - Fixed G1/G2 mutation diagnostics and G4 `proof_delta` reporting in `rattle_server/replay.py`, `rattle_server/engine.py`, and `rattle_server/service.py` with structured `inconclusive` / `not_run` mutant partitioning, witness validation, and fail-closed baseline stage classification (`tests/test_replay.py`, `tests/test_service.py`, `mcp_bridge/tests/test_bridge.py`).
 - **Verification `PATH` ordering (`#2842`):** Updated `verification/check.py` (`_ensure_tool_path`) to append missing fallback tool directories rather than prepending them, preventing shims (such as `~/.pyenv/shims`) from hijacking existing `PATH` binaries.
 
 ## 2026-12-21
