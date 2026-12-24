@@ -20,7 +20,7 @@ On a Mac or ARM machine, run the demo on a compatible Linux host. To keep your a
 **2. Run the demo.** Docker downloads the image (about 3.58 GB) on the first run. The demo itself runs offline.
 
 ```sh
-docker run --rm --init --network none xiaolai/rattle-on:79de569 demo
+docker run --rm --init --network none xiaolai/rattle-on:deb4333 demo
 ```
 
 Look for **`Demo passed`**. The demo proves the bundled `admission` rule, replays 256 cases in Python, Go, and Rust, catches three deliberate mistakes in each language, and checks the MCP connection. Docker removes the container when it exits.
@@ -29,7 +29,7 @@ If Docker can't find `demo` or starts the Python SDK's `mcp` command, [refresh t
 
 ### Connect over stdio
 
-**3. Connect your agent on the Linux host.** Each session starts a temporary worker with full operator access. Use a trusted MCP client that supports the `mcpServers` format. If you skipped the demo, run `docker pull xiaolai/rattle-on:79de569` first to avoid a timeout during download.
+**3. Connect your agent on the Linux host.** Each session starts a temporary worker with full operator access. Use a trusted MCP client that supports the `mcpServers` format. If you skipped the demo, run `docker pull xiaolai/rattle-on:deb4333` first to avoid a timeout during download.
 
 [Download the JSON configuration](https://raw.githubusercontent.com/xiaolai/rattle-on/main/docs/mcp-docker-hub.json) or copy it below. If you already have servers configured, add just the `rattle` entry to your existing `mcpServers` object.
 
@@ -38,7 +38,7 @@ If Docker can't find `demo` or starts the Python SDK's `mcp` command, [refresh t
   "mcpServers": {
     "rattle": {
       "command": "docker",
-      "args": ["run", "--rm", "-i", "--init", "--network", "none", "xiaolai/rattle-on:79de569", "mcp"]
+      "args": ["run", "--rm", "-i", "--init", "--network", "none", "xiaolai/rattle-on:deb4333", "mcp"]
     }
   }
 }
