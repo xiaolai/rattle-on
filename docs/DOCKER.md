@@ -15,14 +15,14 @@ The distribution adds the `demo` and `mcp` launchers to that worker. An older
 local build from the Git commit alone lacks these commands.
 
 ```sh
-docker run --rm --init --network none xiaolai/rattle-on:51dc076 demo
+docker run --rm --init --network none xiaolai/rattle-on:79de569 demo
 ```
 
-Look for **`Demo passed`**. The demo proves the bundled `admission` rule, replays 256 cases in Python and Go, catches three deliberate mistakes in each language, and checks the MCP connection. Docker removes the container when it exits.
+Look for **`Demo passed`**. The demo proves the bundled `admission` rule, replays 256 cases in Python, Go, and Rust, catches three deliberate mistakes in each language, and checks the MCP connection. Docker removes the container when it exits.
 
 Docker needs network access to download the image once. The container runs
 offline. On a disconnected host, [load an archive](#load-and-start-the-worker)
-and substitute `rattleon:local` for `xiaolai/rattle-on:51dc076`.
+and substitute `rattleon:local` for `xiaolai/rattle-on:79de569`.
 
 ### Refresh the cached image
 
@@ -30,12 +30,12 @@ If a local build already uses the same tag, pull the published image and
 check that both launchers resolve under `/usr/local/bin`.
 
 ```sh
-docker pull xiaolai/rattle-on:51dc076
-docker run --rm --init --network none xiaolai/rattle-on:51dc076 sh -ec 'command -v demo; command -v mcp'
+docker pull xiaolai/rattle-on:79de569
+docker run --rm --init --network none xiaolai/rattle-on:79de569 sh -ec 'command -v demo; command -v mcp'
 ```
 
 The Docker Hub manifest tested with both commands is
-`sha256:6f3173dad542a636c596e6ad173bcf36429b263caa54277205186d8271f9d64c`.
+`sha256:cfb74bbb54103238beaa9aff03f022f73e48266766f0e0b414c5ae9469feb261`.
 
 ## Connect a trusted coding agent
 
@@ -47,14 +47,14 @@ fresh worker. Jobs and results disappear when the container exits.
   "mcpServers": {
     "rattle": {
       "command": "docker",
-      "args": ["run", "--rm", "-i", "--init", "--network", "none", "xiaolai/rattle-on:51dc076", "mcp"]
+      "args": ["run", "--rm", "-i", "--init", "--network", "none", "xiaolai/rattle-on:79de569", "mcp"]
     }
   }
 }
 ```
 
 If the client times out during the first download, run
-`docker pull xiaolai/rattle-on:51dc076` before reconnecting.
+`docker pull xiaolai/rattle-on:79de569` before reconnecting.
 Keep `-i` for stdin and omit `-t` so terminal formatting stays out of the protocol.
 
 This connection has full worker operator access. Use it only with trusted
@@ -67,10 +67,10 @@ Omit the image command to run the default worker. Mount a named volume
 to keep jobs and results across sessions.
 
 ```sh
-docker pull xiaolai/rattle-on:51dc076
+docker pull xiaolai/rattle-on:79de569
 docker run -d --name rattleon --network none --init \
   -v rattleon-state:/home/worker/.local/state/rattle-server \
-  xiaolai/rattle-on:51dc076
+  xiaolai/rattle-on:79de569
 docker inspect --format '{{.State.Health.Status}}' rattleon
 ```
 
@@ -91,8 +91,8 @@ docker exec rattleon python3 scripts/smoke_stdio.py
 ```
 
 The first check generates a fresh proof for `admission`, replays 256 cases
-each in Python and Go, and detects three deliberate mistakes per language.
-Look for `python 256` and `go 256` followed by the detected mistakes.
+each in Python, Go, and Rust, and detects three deliberate mistakes per language.
+Look for `python 256`, `go 256`, and `rust 256` followed by the detected mistakes.
 The second checks the MCP tool inventory and prints `doctor OK` after
 calling `rattle_doctor` successfully.
 

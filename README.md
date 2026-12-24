@@ -2,9 +2,9 @@
 
 **Prove a design before you build it. Check the code you ship against the same design.**
 
-Rattle On is a development server for engineers and coding agents. It uses [Rattle](https://github.com/anthropics/rattle) to check a small, executable model of a rule, then gives you a set of inputs and expected outputs you can reuse across implementations. Your application can stay in Go, Python, or another language with a suitable adapter.
+Rattle On is a development server for engineers and coding agents. It uses [Rattle](https://github.com/anthropics/rattle) to check a small, executable model of a rule, then gives you a set of inputs and expected outputs you can reuse across implementations. Your application can stay in Go, Python, Rust, or another language with a suitable adapter.
 
-[Run with Docker](#run-with-docker) · [Try the example](#quick-start) · [Try the skill](#try-the-rattle-on-skill) · [See the results](#how-many-known-bugs-did-the-tests-catch) · [Connect an agent](#connect-a-coding-agent) · [Register a project](#bring-your-own-project) · [Host a worker](docs/SELF-HOSTING.md)
+[Run with Docker](#run-with-docker) · [Try the example](#quick-start) · [Try the skill](#try-the-rattle-on-skill) · [See the results](#how-many-known-bugs-did-the-tests-catch) · [Connect an agent](#connect-a-coding-agent) · [Register a project](#bring-your-own-project) · [Host a worker](docs/SELF-HOSTING.md) · [Changelog](CHANGELOG.md)
 
 ## Run with Docker
 
@@ -17,19 +17,19 @@ The [Docker Hub image](https://hub.docker.com/r/xiaolai/rattle-on) includes Ratt
 
 On a Mac or ARM machine, run the demo on a compatible Linux host. To keep your agent on your own machine, [connect to a worker configured for HTTPS](#connect-a-coding-agent). The Docker demo alone does not expose an HTTPS endpoint.
 
-**2. Run the demo.** Docker downloads the image (about 3.56 GB) on the first run. The demo itself runs offline.
+**2. Run the demo.** Docker downloads the image (about 3.58 GB) on the first run. The demo itself runs offline.
 
 ```sh
-docker run --rm --init --network none xiaolai/rattle-on:51dc076 demo
+docker run --rm --init --network none xiaolai/rattle-on:79de569 demo
 ```
 
-Look for **`Demo passed`**. The demo proves the bundled `admission` rule, replays 256 cases in Python and Go, catches three deliberate mistakes in each language, and checks the MCP connection. Docker removes the container when it exits.
+Look for **`Demo passed`**. The demo proves the bundled `admission` rule, replays 256 cases in Python, Go, and Rust, catches three deliberate mistakes in each language, and checks the MCP connection. Docker removes the container when it exits.
 
 If Docker can't find `demo` or starts the Python SDK's `mcp` command, [refresh the cached image](docs/DOCKER.md#refresh-the-cached-image).
 
 ### Connect over stdio
 
-**3. Connect your agent on the Linux host.** Each session starts a temporary worker with full operator access. Use a trusted MCP client that supports the `mcpServers` format. If you skipped the demo, run `docker pull xiaolai/rattle-on:51dc076` first to avoid a timeout during download.
+**3. Connect your agent on the Linux host.** Each session starts a temporary worker with full operator access. Use a trusted MCP client that supports the `mcpServers` format. If you skipped the demo, run `docker pull xiaolai/rattle-on:79de569` first to avoid a timeout during download.
 
 [Download the JSON configuration](https://raw.githubusercontent.com/xiaolai/rattle-on/main/docs/mcp-docker-hub.json) or copy it below. If you already have servers configured, add just the `rattle` entry to your existing `mcpServers` object.
 
@@ -38,7 +38,7 @@ If Docker can't find `demo` or starts the Python SDK's `mcp` command, [refresh t
   "mcpServers": {
     "rattle": {
       "command": "docker",
-      "args": ["run", "--rm", "-i", "--init", "--network", "none", "xiaolai/rattle-on:51dc076", "mcp"]
+      "args": ["run", "--rm", "-i", "--init", "--network", "none", "xiaolai/rattle-on:79de569", "mcp"]
     }
   }
 }
@@ -245,7 +245,7 @@ See [MCP configuration](mcp_bridge/README.md) for HTTPS and local stdio, or [the
 1. **Pick one decision.** Good starting points include a state transition, a permission check, or a conflict resolution rule. Write down an input that must be rejected.
 2. **Freeze the design.** Write a Rattle specification and a separate oracle. Include a deliberately invalid design as a negative control. Have the operator register the reviewed design, then run predesign and save the frozen design ID.
 3. **Design the tests.** Pick a short sequence that would expose each important mistake. Record the expected observation and which production entry point to exercise. See the [queue example](skills/rattle-on/references/test-design.md).
-4. **Implement and test.** Run the focused tests against your implementation. Provide an adapter that runs your implementation and name the mistakes you expect the cases to catch. The bundled runners support Python, Go, and standalone executable scripts. More complex builds need a reviewed adapter extension.
+4. **Implement and test.** Run the focused tests against your implementation. Provide an adapter that runs your implementation and name the mistakes you expect the cases to catch. The bundled runners support Python, Go, Rust, and standalone executable scripts. More complex builds need a reviewed adapter extension.
 5. **Register and run.** Have the operator install the reviewed implementation and adapter. Run audit and verify against the design ID from step 2.
 
 Agents can request registered targets. They cannot upload arbitrary code, supply shell commands, or point the worker at a local checkout. After changing your implementation, register the new revision and verify it again.
