@@ -60,26 +60,203 @@ def _proof_delta(db, msg, principal):
     def key_for(row):
         return json.dumps(row[0], sort_keys=True, separators=(",", ":"))
 
-    base_map = {key_for(row): row for row in base["vectors"]}
-    head_map = {key_for(row): row for row in head["vectors"]}
+    def canonical_row(row):
+        return json.dumps(row, sort_keys=True, separators=(",", ":"))
+
+    def raw_row(row):
+        return json.dumps(row, separators=(",", ":"))
+
+    def group_rows(rows):
+        groups = {}
+        keys_seq = []
+        for idx, row in enumerate(rows):
+            key = key_for(row)
+            keys_seq.append(key)
+            groups.setdefault(key, []).append((idx, row))
+        return groups, keys_seq
+
+    def duplicate_summary(groups):
+        entries = []
+        extra_count = 0
+        conflict_count = 0
+        for rows in groups.values():
+            if len(rows) > 1:
+                extra_count += len(rows) - 1
+                distinct = {canonical_row(row) for _, row in rows}
+                conflicting = len(distinct) > 1
+                if conflicting:
+                    conflict_count += 1
+                if len(entries) < 32:
+                    entries.append({
+                        "input": rows[0][1][0],
+                        "indices": [idx for idx, _ in rows],
+                        "count": len(rows),
+                        "conflicting": conflicting,
+                    })
+        return entries, extra_count, conflict_count
+
+    base_rows = base["vectors"]
+    head_rows = head["vectors"]
+    base_groups, base_keys_seq = group_rows(base_rows)
+    head_groups, head_keys_seq = group_rows(head_rows)
+    base_dup_entries, base_duplicate_count, base_conflict_count = duplicate_summary(base_groups)
+    head_dup_entries, head_duplicate_count, head_conflict_count = duplicate_summary(head_groups)
+    duplicates_detected = bool(base_duplicate_count or head_duplicate_count)
+    duplicate_conflicts_detected = bool(base_conflict_count or head_conflict_count)
+
     added_count = 0
     removed_count = 0
     changed_count = 0
+    object_key_order_changed_count = 0
     sample_diffs = []
-    for key, head_row in head_map.items():
-        if key not in base_map:
+    key_order_diffs = []
+    for key, h_rows in head_groups.items():
+        if key not in base_groups:
             added_count += 1
             if len(sample_diffs) < 32:
-                sample_diffs.append({"kind": "added", "input": head_row[0], "base": None, "head": head_row})
-        elif base_map[key] != head_row:
-            changed_count += 1
-            if len(sample_diffs) < 32:
-                sample_diffs.append({"kind": "changed", "input": head_row[0], "base": base_map[key], "head": head_row})
-    for key, base_row in base_map.items():
-        if key not in head_map:
+                sample_diffs.append({"kind": "added", "input": h_rows[0][1][0], "base": None, "head": h_rows[0][1]})
+            continue
+        b_rows = base_groups[key]
+        if len(b_rows) == 1 and len(h_rows) == 1:
+            b_row, h_row = b_rows[0][1], h_rows[0][1]
+            if canonical_row(b_row) != canonical_row(h_row):
+                changed_count += 1
+                if len(sample_diffs) < 32:
+                    sample_diffs.append({"kind": "changed", "input": h_row[0], "base": b_row, "head": h_row})
+            elif raw_row(b_row) != raw_row(h_row):
+                object_key_order_changed_count += 1
+                if len(key_order_diffs) < 32:
+                    key_order_diffs.append({
+                        "kind": "key_order_changed",
+                        "input": h_row[0],
+                        "base": b_row,
+                        "head": h_row,
+                    })
+        else:
+            b_set = {canonical_row(row) for _, row in b_rows}
+            h_set = {canonical_row(row) for _, row in h_rows}
+            if b_set != h_set:
+                changed_count += 1
+                if len(sample_diffs) < 32:
+                    sample_diffs.append({
+                        "kind": "changed",
+                        "input": h_rows[0][1][0],
+                        "base": b_rows[0][1],
+                        "head": h_rows[0][1],
+                    })
+            elif len(b_rows) == len(h_rows):
+                for (_, b_row), (_, h_row) in zip(b_rows, h_rows):
+                    if canonical_row(b_row) == canonical_row(h_row) and raw_row(b_row) != raw_row(h_row):
+                        object_key_order_changed_count += 1
+                        if len(key_order_diffs) < 32:
+                            key_order_diffs.append({
+                                "kind": "key_order_changed",
+                                "input": h_row[0],
+                                "base": b_row,
+                                "head": h_row,
+                            })
+    for key, b_rows in base_groups.items():
+        if key not in head_groups:
             removed_count += 1
             if len(sample_diffs) < 32:
-                sample_diffs.append({"kind": "removed", "input": base_row[0], "base": base_row, "head": None})
+                sample_diffs.append({"kind": "removed", "input": b_rows[0][1][0], "base": b_rows[0][1], "head": None})
+
+    shared_keys = set(base_groups) & set(head_groups)
+    base_unique_order = list(dict.fromkeys(k for k in base_keys_seq if k in shared_keys))
+    head_unique_order = list(dict.fromkeys(k for k in head_keys_seq if k in shared_keys))
+    base_shared_seq = [k for k in base_keys_seq if k in shared_keys]
+    head_shared_seq = [k for k in head_keys_seq if k in shared_keys]
+    same_shared_multiplicity = all(len(base_groups[k]) == len(head_groups[k]) for k in shared_keys)
+    order_changed = (
+        base_unique_order != head_unique_order
+        or (same_shared_multiplicity and base_shared_seq != head_shared_seq)
+    )
+    order_changed_count = 0
+    if order_changed:
+        if same_shared_multiplicity:
+            order_changed_count = sum(b != h for b, h in zip(base_shared_seq, head_shared_seq))
+        else:
+            order_changed_count = sum(b != h for b, h in zip(base_unique_order, head_unique_order))
+
+    object_key_order_changed = object_key_order_changed_count > 0
+
+    for key in head_groups:
+        b_rows = base_groups.get(key, [])
+        h_rows = head_groups[key]
+        if len(b_rows) <= 1 and len(h_rows) <= 1:
+            continue
+        if len(sample_diffs) >= 32:
+            break
+        b_conflicting = len({canonical_row(row) for _, row in b_rows}) > 1
+        h_conflicting = len({canonical_row(row) for _, row in h_rows}) > 1
+        conflicting = b_conflicting or h_conflicting
+        sample_diffs.append({
+            "kind": "duplicate_conflict" if conflicting else "duplicate",
+            "input": h_rows[0][1][0],
+            "base_count": len(b_rows),
+            "head_count": len(h_rows),
+            "base_indices": [idx for idx, _ in b_rows],
+            "head_indices": [idx for idx, _ in h_rows],
+            "conflicting": conflicting,
+        })
+    for key in base_groups:
+        if key in head_groups or len(base_groups[key]) <= 1:
+            continue
+        if len(sample_diffs) >= 32:
+            break
+        b_rows = base_groups[key]
+        conflicting = len({canonical_row(row) for _, row in b_rows}) > 1
+        sample_diffs.append({
+            "kind": "duplicate_conflict" if conflicting else "duplicate",
+            "input": b_rows[0][1][0],
+            "base_count": len(b_rows),
+            "head_count": 0,
+            "base_indices": [idx for idx, _ in b_rows],
+            "head_indices": [],
+            "conflicting": conflicting,
+        })
+    if order_changed and len(sample_diffs) < 32:
+        if same_shared_multiplicity:
+            for pos, (b_key, h_key) in enumerate(zip(base_shared_seq, head_shared_seq)):
+                if b_key != h_key and len(sample_diffs) < 32:
+                    sample_diffs.append({
+                        "kind": "reordered",
+                        "position": pos,
+                        "base_input": base_groups[b_key][0][1][0],
+                        "head_input": head_groups[h_key][0][1][0],
+                    })
+        else:
+            for pos, (b_key, h_key) in enumerate(zip(base_unique_order, head_unique_order)):
+                if b_key != h_key and len(sample_diffs) < 32:
+                    sample_diffs.append({
+                        "kind": "reordered",
+                        "position": pos,
+                        "base_input": base_groups[b_key][0][1][0],
+                        "head_input": head_groups[h_key][0][1][0],
+                    })
+    for entry in key_order_diffs:
+        if len(sample_diffs) >= 32:
+            break
+        sample_diffs.append(entry)
+
+    warnings = []
+    if duplicates_detected:
+        warnings.append(
+            f"duplicate input rows detected (base: {base_duplicate_count} extra, "
+            f"head: {head_duplicate_count} extra); row count {len(base_rows)} -> {len(head_rows)}"
+        )
+    if duplicate_conflicts_detected:
+        warnings.append(
+            f"conflicting expectations on duplicate input rows "
+            f"(base: {base_conflict_count}, head: {head_conflict_count})"
+        )
+    if order_changed:
+        warnings.append("row order changed (mutant case indices may be affected)")
+    if object_key_order_changed:
+        warnings.append(
+            f"object key order changed in {object_key_order_changed_count} row(s) "
+            "(serialized vectors_sha256 differs)"
+        )
 
     if vectors_changed:
         audit_impact = "VECTORS_DELTA"
@@ -97,9 +274,24 @@ def _proof_delta(db, msg, principal):
         "head_design_hash": head_design_hash,
         "base_vectors_sha256": base_vectors_sha256,
         "head_vectors_sha256": head_vectors_sha256,
+        "base_row_count": len(base_rows),
+        "head_row_count": len(head_rows),
         "added_count": added_count,
         "removed_count": removed_count,
         "changed_count": changed_count,
+        "duplicates_detected": duplicates_detected,
+        "base_duplicate_count": base_duplicate_count,
+        "head_duplicate_count": head_duplicate_count,
+        "duplicate_count_delta": head_duplicate_count - base_duplicate_count,
+        "duplicate_conflicts_detected": duplicate_conflicts_detected,
+        "base_conflict_count": base_conflict_count,
+        "head_conflict_count": head_conflict_count,
+        "duplicate_inputs": {"base": base_dup_entries, "head": head_dup_entries},
+        "order_changed": order_changed,
+        "order_changed_count": order_changed_count,
+        "object_key_order_changed": object_key_order_changed,
+        "object_key_order_changed_count": object_key_order_changed_count,
+        "warnings": warnings,
         "sample_diffs": sample_diffs,
     }
 

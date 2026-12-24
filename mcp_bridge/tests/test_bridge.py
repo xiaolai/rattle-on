@@ -122,6 +122,34 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(schemas["rattle_proof_delta"].inputSchema["required"], ["target", "base_design", "head_design"])
         self.assertTrue(schemas["rattle_proof_delta"].annotations.readOnlyHint)
 
+    async def test_proof_delta_preserves_duplicate_and_order_diagnostics(self):
+        payload = {
+            "v": 1,
+            "ok": True,
+            "data": {
+                "target": "admission",
+                "vectors_changed": True,
+                "added_count": 0,
+                "removed_count": 0,
+                "changed_count": 0,
+                "duplicates_detected": True,
+                "base_duplicate_count": 0,
+                "head_duplicate_count": 1,
+                "duplicate_conflicts_detected": False,
+                "order_changed": False,
+                "object_key_order_changed": False,
+                "warnings": ["duplicate input rows detected"],
+            },
+        }
+        self.run_cli.return_value = subprocess.CompletedProcess([], 0, json.dumps(payload).encode())
+        _, structured = await bridge.mcp.call_tool(
+            "rattle_proof_delta",
+            {"target": "admission", "base_design": "base", "head_design": "head"},
+        )
+        self.assertEqual(structured, payload)
+        self.assertTrue(structured["data"]["duplicates_detected"])
+        self.assertEqual(structured["data"]["head_duplicate_count"], 1)
+
 
 class HTTPSProbeTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_endpoint_never_sends_auth(self):

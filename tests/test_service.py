@@ -385,6 +385,94 @@ class Admission(unittest.TestCase):
             handle(self.db, dict(v=1, op="proof_delta", target="access",
                                  base_design=self.job, head_design=job2))
 
+        # G4: duplicate identical input rows must not collapse silently into 0/0/0.
+        def submit_vectors(rows, design_hash):
+            jid = handle(self.db, self.req)["id"]
+            self.db.claim()
+            raw_bytes = (json.dumps(rows, separators=(",", ":")) + "\n").encode()
+            rec = dict(
+                self.design,
+                design_hash=design_hash,
+                vectors=rows,
+                proof=dict(self.design["proof"], cases=len(rows), vectors_sha256=engine.sha(raw_bytes)),
+            )
+            self.db.finish(jid, 1, result=rec)
+            return jid
+
+        dup_base = submit_vectors([[0, 0]], "c" * 64)
+        dup_head = submit_vectors([[0, 0], [0, 0]], "d" * 64)
+        dup_delta = handle(self.db, dict(v=1, op="proof_delta", target="admission",
+                                         base_design=dup_base, head_design=dup_head))
+        self.assertTrue(dup_delta["vectors_changed"])
+        self.assertEqual((dup_delta["added_count"], dup_delta["removed_count"], dup_delta["changed_count"]), (0, 0, 0))
+        self.assertEqual((dup_delta["base_row_count"], dup_delta["head_row_count"]), (1, 2))
+        self.assertTrue(dup_delta["duplicates_detected"])
+        self.assertFalse(dup_delta["duplicate_conflicts_detected"])
+        self.assertEqual(dup_delta["base_duplicate_count"], 0)
+        self.assertEqual(dup_delta["head_duplicate_count"], 1)
+        self.assertEqual(dup_delta["duplicate_count_delta"], 1)
+        self.assertEqual(dup_delta["duplicate_inputs"]["head"][0]["indices"], [0, 1])
+        self.assertFalse(dup_delta["order_changed"])
+        self.assertTrue(dup_delta["warnings"])
+
+        # Duplicate input rows with conflicting expectations.
+        conflict_head = submit_vectors([[0, 0], [0, 1]], "e" * 64)
+        conflict_delta = handle(self.db, dict(v=1, op="proof_delta", target="admission",
+                                              base_design=dup_base, head_design=conflict_head))
+        self.assertTrue(conflict_delta["duplicates_detected"])
+        self.assertTrue(conflict_delta["duplicate_conflicts_detected"])
+        self.assertEqual(conflict_delta["head_conflict_count"], 1)
+        self.assertEqual(conflict_delta["changed_count"], 1)
+        self.assertTrue(conflict_delta["duplicate_inputs"]["head"][0]["conflicting"])
+        self.assertTrue(any("conflicting" in w for w in conflict_delta["warnings"]))
+
+        # Identical conflicting duplicates still surface the conflict warning.
+        same_conflict = handle(self.db, dict(v=1, op="proof_delta", target="admission",
+                                             base_design=conflict_head, head_design=conflict_head))
+        self.assertFalse(same_conflict["vectors_changed"])
+        self.assertTrue(same_conflict["duplicates_detected"])
+        self.assertTrue(same_conflict["duplicate_conflicts_detected"])
+
+        # Order-only change (and duplicate relative reorder).
+        ord_base = submit_vectors([[0, 0], [1, 1]], "1" * 64)
+        ord_head = submit_vectors([[1, 1], [0, 0]], "2" * 64)
+        ord_delta = handle(self.db, dict(v=1, op="proof_delta", target="admission",
+                                         base_design=ord_base, head_design=ord_head))
+        self.assertTrue(ord_delta["vectors_changed"])
+        self.assertEqual((ord_delta["added_count"], ord_delta["removed_count"], ord_delta["changed_count"]), (0, 0, 0))
+        self.assertTrue(ord_delta["order_changed"])
+        self.assertEqual(ord_delta["order_changed_count"], 2)
+        self.assertFalse(ord_delta["duplicates_detected"])
+        self.assertTrue(any("order" in w for w in ord_delta["warnings"]))
+
+        dord_base = submit_vectors([[0, 0], [1, 1], [0, 0]], "3" * 64)
+        dord_head = submit_vectors([[0, 0], [0, 0], [1, 1]], "4" * 64)
+        dord_delta = handle(self.db, dict(v=1, op="proof_delta", target="admission",
+                                          base_design=dord_base, head_design=dord_head))
+        self.assertTrue(dord_delta["order_changed"])
+        self.assertTrue(dord_delta["duplicates_detected"])
+
+        # Object key order change (canonical content matches, serialized SHA differs).
+        kord_base = submit_vectors([[{"a": 1, "b": 2}, {"x": 1, "y": 2}]], "5" * 64)
+        kord_head = submit_vectors([[{"b": 2, "a": 1}, {"y": 2, "x": 1}]], "6" * 64)
+        kord_delta = handle(self.db, dict(v=1, op="proof_delta", target="admission",
+                                          base_design=kord_base, head_design=kord_head))
+        self.assertTrue(kord_delta["vectors_changed"])
+        self.assertEqual((kord_delta["added_count"], kord_delta["removed_count"], kord_delta["changed_count"]), (0, 0, 0))
+        self.assertTrue(kord_delta["object_key_order_changed"])
+        self.assertEqual(kord_delta["object_key_order_changed_count"], 1)
+        self.assertFalse(kord_delta["order_changed"])
+        self.assertTrue(any("object key order" in w for w in kord_delta["warnings"]))
+
+        # Distinct JSON types (1 vs True, 1 vs 1.0) count as changed_count=1.
+        t_base = submit_vectors([[0, 1]], "7" * 64)
+        t_bool = submit_vectors([[0, True]], "8" * 64)
+        t_float = submit_vectors([[0, 1.0]], "9" * 64)
+        for other in (t_bool, t_float):
+            t_delta = handle(self.db, dict(v=1, op="proof_delta", target="admission",
+                                           base_design=t_base, head_design=other))
+            self.assertEqual(t_delta["changed_count"], 1)
+
     def test_before_upgrade(self):
         from rattle_server import service
         self.db.finish(self.job, 1, result=self.design)
@@ -478,6 +566,159 @@ class Admission(unittest.TestCase):
         self.assertEqual(engine._operator_adapter_options({"allow_build_rs": {"rust": True}}, "rust")[0], True)
         with self.assertRaisesRegex(ValueError, "invalid allow_build_rs"):
             engine._operator_adapter_options({"allow_build_rs": "yes"}, "rust")
+
+    def test_audit_propagates_g1_g2_stage_reason_and_partition_guards(self):
+        self.db.finish(self.job, 1, result=self.design)
+        req = dict(self.verify, op="audit", adapter="python")
+        req.update(engine.identity(req))
+        expected = req["required_mutants"]
+        lock = {"cases": [0], "count": 1, "regression_vectors_sha256": "0" * 64}
+
+        # G1: real adapter execution with mismatched baseline stops scoring and propagates not_run + mismatch stage.
+        targets = engine.targets()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(engine, "targets", return_value=targets):
+            root = Path(tmp)
+            bad_adapter = root / "bad_adapter"
+            bad_adapter.mkdir()
+            src = (
+                "import json, sys\n"
+                "xs = json.load(sys.stdin)\n"
+                "print(json.dumps([[m, 0, 1] for m in xs]))\n"
+            )
+            (bad_adapter / "policy.py").write_text(src)
+            (bad_adapter / "adapter.json").write_text(json.dumps({
+                "language": "python",
+                "source": "policy.py",
+                "output_bits": True,
+                "mutants": [
+                    {"id": expected[0], "old": "0, 1", "new": "0,  1", "case": 0},
+                    {"id": expected[1], "old": "json.dumps([[m", "new": "json.dumps([ [m", "case": 1},
+                    {"id": expected[2], "old": "xs = json.load(sys.stdin)", "new": "xs = json.load( sys.stdin )", "case": 2},
+                ],
+            }))
+            targets["admission"]["adapters"]["python"] = str(bad_adapter)
+            g1_req = dict(self.verify, op="audit", adapter="python")
+            g1_req.update(engine.identity(g1_req))
+            g1_res = engine.execute(g1_req, self.design, root / "work")
+            self.assertEqual(g1_res["verdict"], "AUDIT_FAILED")
+            self.assertEqual(g1_res["audit_verdict"], "AUDIT_REGRESSION_MISMATCH")
+            self.assertEqual(g1_res["audit_reason"], "baseline_mismatch")
+            self.assertFalse(g1_res["can_certify_core"])
+            self.assertEqual(g1_res["baseline_stage"], "mismatch")
+            self.assertEqual(g1_res["baseline_reason"], "mismatch")
+            self.assertTrue(g1_res["scoring_stopped"])
+            self.assertEqual(g1_res["killed"], [])
+            self.assertEqual(g1_res["survived"], [])
+            self.assertEqual(g1_res["inconclusive"], [])
+            self.assertEqual(g1_res["not_run"], expected)
+            self.assertIsNone(g1_res["kill_rate"])
+            # Persists cleanly through Spool.
+            job_id = handle(self.db, dict(self.verify, op="audit", adapter="python"))["id"]
+            self.db.claim()
+            self.db.finish(job_id, 1, result=g1_res)
+            stored = handle(self.db, dict(v=1, op="result", id=job_id))["result"]
+            self.assertEqual(stored["baseline_stage"], "mismatch")
+            self.assertEqual(stored["not_run"], expected)
+
+        # G2: invalid mutant output propagates inconclusive (not survived) and kill_rate=None.
+        g2_fake = dict(
+            baseline_ran=True,
+            baseline_matched=True,
+            baseline_build_failed=False,
+            baseline_stage="passed",
+            baseline_reason=None,
+            scoring_stopped=False,
+            cases=256,
+            mismatch_count=0,
+            counterexamples=[],
+            registered_mutants=expected,
+            registered_count=len(expected),
+            kill_rate=None,
+            killed=expected[:2],
+            survived=[],
+            build_failed=[],
+            inconclusive=expected[2:],
+            not_run=[],
+            mutation_witnesses={
+                m: {"case": 0, "expected": [0, 0, 0], "observed": [0, 1, 0], "total_differences": 1, "reason": "target_diverged"}
+                for m in expected[:2]
+            },
+            surviving_witnesses={},
+            build_failed_witnesses={},
+            inconclusive_witnesses={
+                expected[2]: {
+                    "case": 0, "expected": [0, 0, 0], "observed": None, "total_differences": 0,
+                    "reason": "invalid_output", "error": "wrong row count",
+                }
+            },
+            not_run_witnesses={},
+            regression_lock=lock,
+        )
+        with tempfile.TemporaryDirectory() as tmp, patch.object(engine.replay, "audit", return_value=g2_fake):
+            g2_res = engine.execute(req, self.design, Path(tmp))
+        self.assertEqual(g2_res["verdict"], "AUDIT_FAILED")
+        self.assertEqual(g2_res["audit_verdict"], "AUDIT_MUTANT_SURVIVED")
+        self.assertEqual(g2_res["audit_reason"], "mutant_inconclusive")
+        self.assertFalse(g2_res["can_certify_core"])
+        self.assertEqual(g2_res["survived"], [])
+        self.assertEqual(g2_res["inconclusive"], expected[2:])
+        self.assertIsNone(g2_res["kill_rate"])
+
+        # Overlapping partition IDs (same mutant in killed and inconclusive) fail closed as invalid_witnesses.
+        overlap_fake = dict(
+            g2_fake,
+            killed=expected,
+            inconclusive=expected[2:],
+            mutation_witnesses={
+                m: {"case": 0, "expected": [0, 0, 0], "observed": [0, 1, 0], "total_differences": 1, "reason": "target_diverged"}
+                for m in expected
+            },
+        )
+        with tempfile.TemporaryDirectory() as tmp, patch.object(engine.replay, "audit", return_value=overlap_fake):
+            overlap_res = engine.execute(req, self.design, Path(tmp))
+        self.assertEqual(overlap_res["verdict"], "AUDIT_FAILED")
+        self.assertEqual(overlap_res["audit_verdict"], "AUDIT_MUTANT_SURVIVED")
+        self.assertEqual(overlap_res["audit_reason"], "invalid_witnesses")
+        self.assertFalse(overlap_res["can_certify_core"])
+        self.assertIsNone(overlap_res["kill_rate"])
+
+        # build_failed entry missing from inconclusive fails closed as invalid_witnesses.
+        bad_subset = dict(
+            g2_fake,
+            build_failed=expected[1:2],
+            build_failed_witnesses={
+                expected[1]: {
+                    "case": 0, "expected": [0, 0, 0], "observed": None, "total_differences": 0,
+                    "reason": "build_error", "error": "boom",
+                }
+            },
+        )
+        with tempfile.TemporaryDirectory() as tmp, patch.object(engine.replay, "audit", return_value=bad_subset):
+            subset_res = engine.execute(req, self.design, Path(tmp))
+        self.assertEqual(subset_res["verdict"], "AUDIT_FAILED")
+        self.assertEqual(subset_res["audit_verdict"], "AUDIT_MUTANT_SURVIVED")
+        self.assertEqual(subset_res["audit_reason"], "invalid_witnesses")
+        self.assertFalse(subset_res["can_certify_core"])
+
+        # Mismatched registered_mutants when all expected mutants claim killed fails closed as AUDIT_INVALID_INPUT.
+        bad_reg = dict(
+            g2_fake,
+            registered_mutants=expected + ["ghost"],
+            killed=expected,
+            inconclusive=[],
+            mutation_witnesses={
+                m: {"case": 0, "expected": [0, 0, 0], "observed": [0, 1, 0], "total_differences": 1, "reason": "target_diverged"}
+                for m in expected
+            },
+            inconclusive_witnesses={},
+        )
+        with tempfile.TemporaryDirectory() as tmp, patch.object(engine.replay, "audit", return_value=bad_reg):
+            reg_res = engine.execute(req, self.design, Path(tmp))
+        self.assertEqual(reg_res["verdict"], "AUDIT_FAILED")
+        self.assertEqual(reg_res["audit_verdict"], "AUDIT_INVALID_INPUT")
+        self.assertEqual(reg_res["audit_reason"], "invalid_witnesses")
+        self.assertFalse(reg_res["can_certify_core"])
+        self.assertIsNone(reg_res["kill_rate"])
 
     def test_worker_errors_are_actionable(self):
         with tempfile.TemporaryDirectory() as folder:

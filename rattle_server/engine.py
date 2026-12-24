@@ -181,17 +181,55 @@ def execute(req, design, tmp):
         expected = req["required_mutants"]
         baseline_ran = bool(report.get("baseline_ran"))
         baseline_matched = bool(report.get("baseline_matched"))
+        baseline_build_failed = bool(report.get("baseline_build_failed", False))
+        baseline_stage = report.get("baseline_stage")
+        if baseline_stage is None:
+            if not baseline_ran:
+                baseline_stage = "build_failed" if baseline_build_failed else "execution_error"
+            elif not baseline_matched:
+                baseline_stage = "mismatch"
+            else:
+                baseline_stage = "passed"
+        baseline_reason = report.get("baseline_reason")
+        if baseline_reason is None and baseline_stage != "passed":
+            baseline_reason = (
+                "build_error" if baseline_stage == "build_failed"
+                else ("mismatch" if baseline_stage == "mismatch" else "execution_error")
+            )
+        scoring_stopped = bool(report.get("scoring_stopped", not (baseline_ran and baseline_matched)))
         killed = list(report.get("killed", []))
         survived = list(report.get("survived", []))
         build_failed = list(report.get("build_failed", []))
+        has_inconclusive = "inconclusive" in report
+        inconclusive = list(report.get("inconclusive", []))
+        not_run = list(report.get("not_run", []))
         mutation_witnesses = dict(report.get("mutation_witnesses", {}))
         surviving_witnesses = dict(report.get("surviving_witnesses", {}))
         build_failed_witnesses = dict(report.get("build_failed_witnesses", {}))
+        has_inconclusive_w = "inconclusive_witnesses" in report
+        inconclusive_witnesses = dict(report.get("inconclusive_witnesses", {}))
+        has_not_run_w = "not_run_witnesses" in report
+        not_run_witnesses = dict(report.get("not_run_witnesses", {}))
+        has_registered = "registered_mutants" in report
+        registered_mutants = list(report["registered_mutants"]) if has_registered else list(expected)
+        registered_count = len(registered_mutants)
         regression_lock = report.get("regression_lock")
+        partition_lists = (killed, survived, inconclusive, not_run)
+        partition_ids = [name for group in partition_lists for name in group]
+        partition_strings = all(isinstance(name, str) and bool(name.strip()) for name in partition_ids)
+        partition_unique = partition_strings and len(partition_ids) == len(set(partition_ids))
+        inconclusive_valid = (not has_inconclusive) or set(build_failed) <= set(inconclusive)
+        registered_valid = (not has_registered) or (
+            sorted(registered_mutants) == sorted(expected)
+            and set(partition_ids) == set(registered_mutants)
+        )
         all_mutants_killed = (
             baseline_ran
+            and baseline_matched
             and not survived
             and not build_failed
+            and not inconclusive
+            and not not_run
             and len(killed) == len(expected)
             and sorted(expected) == sorted(killed)
         )
@@ -199,6 +237,11 @@ def execute(req, design, tmp):
             set(mutation_witnesses) == set(killed)
             and set(surviving_witnesses) == set(survived)
             and set(build_failed_witnesses) == set(build_failed)
+            and ((not has_inconclusive_w) or set(inconclusive_witnesses) == set(inconclusive))
+            and ((not has_not_run_w) or set(not_run_witnesses) == set(not_run))
+            and inconclusive_valid
+            and partition_unique
+            and registered_valid
             and isinstance(regression_lock, dict)
             and isinstance(regression_lock.get("cases"), list)
             and type(regression_lock.get("count")) is int
@@ -217,19 +260,62 @@ def execute(req, design, tmp):
         audit_verdict = AUDIT_VERDICT_NAMES[verdict_code]
         can_certify_core = bool(certify_bit)
         verdict = "AUDITED" if can_certify_core else "AUDIT_FAILED"
+        if audit_verdict == "AUDIT_CLEAN":
+            audit_reason = "clean"
+        elif audit_verdict == "AUDIT_INVALID_INPUT":
+            audit_reason = "invalid_witnesses"
+        elif audit_verdict == "AUDIT_EXECUTION_ERROR":
+            audit_reason = baseline_reason or "execution_error"
+        elif audit_verdict == "AUDIT_REGRESSION_MISMATCH":
+            audit_reason = "baseline_mismatch"
+        elif not witnesses_complete:
+            audit_reason = "invalid_witnesses"
+        elif survived and inconclusive:
+            audit_reason = "mutant_survived_and_inconclusive"
+        elif inconclusive:
+            audit_reason = "mutant_inconclusive"
+        elif build_failed:
+            audit_reason = "mutant_build_failed"
+        elif not_run:
+            audit_reason = "mutant_not_run"
+        elif survived:
+            audit_reason = "mutant_survived"
+        else:
+            audit_reason = "incomplete_mutant_coverage"
+        if (not witnesses_complete or scoring_stopped or inconclusive
+                or build_failed or not_run or not registered_count):
+            kill_rate = None
+        else:
+            kill_rate = report.get("kill_rate")
+            if kill_rate is None and (can_certify_core or (baseline_ran and baseline_matched)):
+                kill_rate = len(killed) / registered_count
         result = dict(
             verdict=verdict,
             audit_verdict=audit_verdict,
+            audit_reason=audit_reason,
             can_certify_core=can_certify_core,
+            baseline_ran=baseline_ran,
+            baseline_matched=baseline_matched,
+            baseline_build_failed=baseline_build_failed,
+            baseline_stage=baseline_stage,
+            baseline_reason=baseline_reason,
+            scoring_stopped=scoring_stopped,
             cases=len(design["vectors"]),
             mismatch_count=report["mismatch_count"],
             counterexamples=report["counterexamples"],
+            registered_mutants=registered_mutants,
+            registered_count=registered_count,
+            kill_rate=kill_rate,
             killed=killed,
             survived=survived,
             build_failed=build_failed,
+            inconclusive=inconclusive,
+            not_run=not_run,
             mutation_witnesses=mutation_witnesses,
             surviving_witnesses=surviving_witnesses,
             build_failed_witnesses=build_failed_witnesses,
+            inconclusive_witnesses=inconclusive_witnesses,
+            not_run_witnesses=not_run_witnesses,
             regression_lock=regression_lock,
             vectors_sha256=design["proof"]["vectors_sha256"],
             scope="Registered mutants and frozen cases only",

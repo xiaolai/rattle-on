@@ -137,7 +137,7 @@ For the complete local check, install Python 3.11+, Go 1.22+, and `uv`, then run
 python3 -B verification/check.py
 ```
 
-This checks the saved proof artifacts, replays the 256 admission cases in each language and 32 [access policy](verification/access/atlas/README.md) cases in Python, tests 11 source mutations, and runs the server and MCP test suites. To generate a fresh proof, use a [configured worker](docs/SELF-HOSTING.md).
+This checks the saved proof artifacts, replays the 256 admission cases in each language, 64 [audit verdict](verification/audit/atlas/README.md) cases in Python, and 32 [access policy](verification/access/atlas/README.md) cases in Python, tests 20 source mutations (5 access, 6 audit, and 3 admission mutations per language across Python, Go, and Rust, which share the 256 admission inputs), and runs the server and MCP test suites. To generate a fresh proof, use a [configured worker](docs/SELF-HOSTING.md).
 
 ## What a passing result means
 

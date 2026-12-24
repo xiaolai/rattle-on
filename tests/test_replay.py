@@ -35,10 +35,10 @@ class ReplayTest(unittest.TestCase):
         with patch.object(replay, "capture", wraps=replay.capture) as capture:
             with self.assertRaisesRegex(ValueError, "invalid mutation site"):
                 self.check(dict(self.mutation, old="absent"))
-            self.assertEqual([call.args[-1] for call in capture.call_args_list], ["baseline"])
+            capture.assert_not_called()
 
     def test_output_cap(self):
-        self.program.write_text("import os;os.write(1, b'x' * (9 << 20))")
+        self.program.write_text("# 1,1,0\nimport os;os.write(1, b'x' * (9 << 20))")
         with self.assertRaisesRegex(ValueError, "output too large"):
             self.check(self.mutation)
 
@@ -130,17 +130,23 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(report["surviving_witnesses"]["noop"]["total_differences"], 1)
 
     def test_audit_baseline_execution_error_is_structured(self):
-        self.program.write_text("raise SystemExit(2)")
+        self.program.write_text("# 1,1,0\nraise SystemExit(2)")
         report = self.check_audit(self.mutation)
         self.assertFalse(report["baseline_ran"])
         self.assertFalse(report["baseline_matched"])
         self.assertFalse(report["baseline_build_failed"])
+        self.assertEqual(report["baseline_stage"], "execution_error")
+        self.assertEqual(report["baseline_reason"], "crash")
         self.assertEqual(report["killed"], [])
         self.assertEqual(report["survived"], [])
         self.assertEqual(report["build_failed"], [])
+        self.assertEqual(report["inconclusive"], [])
+        self.assertEqual(report["not_run"], ["flip"])
+        self.assertIsNone(report["kill_rate"])
         self.assertEqual(report["build_failed_witnesses"], {})
         self.assertIn("error", report)
         self.assertEqual(report["regression_lock"]["count"], 0)
+        self._assert_partition(report, ["flip"])
 
     def test_rust_single_file_bundled_admission_adapter(self):
         repo = Path(__file__).resolve().parents[1]
@@ -182,8 +188,8 @@ class ReplayTest(unittest.TestCase):
             (self.root / "adapter.json").write_text(json.dumps(cfg))
             self.assertEqual(replay.run(self.root, [[0, 1, 0], [1, 1, 0]]), ["flip"])
 
-        # Mutant compile error must classify as build_failed, never survived.
-        # Runtime panic must NOT be credited as killed or build_failed.
+        # Mutant compile error must classify as build_failed (and inconclusive), never survived.
+        # Runtime panic must classify as inconclusive (crash), never killed, survived, or build_failed.
         cfg = dict(
             language="rust",
             source="main.rs",
@@ -202,18 +208,29 @@ class ReplayTest(unittest.TestCase):
         self.assertTrue(report["baseline_matched"])
         self.assertEqual(report["killed"], ["kill"])
         self.assertEqual(report["build_failed"], ["broken-compile"])
-        self.assertEqual(report["survived"], ["runtime-panic"])
+        self.assertEqual(report["survived"], [])
+        self.assertEqual(report["inconclusive"], ["broken-compile", "runtime-panic"])
+        self.assertEqual(report["not_run"], [])
+        self.assertIsNone(report["kill_rate"])
         self.assertIn("broken-compile", report["build_failed_witnesses"])
         self.assertIn("E0308", report["build_failed_witnesses"]["broken-compile"]["error"])
-        self.assertIn("runtime-panic", report["surviving_witnesses"])
+        self.assertEqual(report["inconclusive_witnesses"]["broken-compile"]["reason"], "build_error")
+        self.assertEqual(report["inconclusive_witnesses"]["runtime-panic"]["reason"], "crash")
+        self.assertNotIn("runtime-panic", report["surviving_witnesses"])
         self.assertNotIn("broken-compile", report["survived"])
+        self._assert_partition(report, ["kill", "broken-compile", "runtime-panic"])
 
-        # Baseline compile failure sets baseline_build_failed=True.
-        rust_file.write_text("fn main() { let x: i32 = \"nope\"; }\n")
+        # Baseline compile failure sets baseline_build_failed=True and marks mutants not_run.
+        rust_file.write_text("// let flag = 1;\nfn main() { let x: i32 = \"nope\"; }\n")
         base_fail = replay.audit(self.root, [[0, 1, 0], [1, 1, 0]])
         self.assertFalse(base_fail["baseline_ran"])
         self.assertTrue(base_fail["baseline_build_failed"])
+        self.assertEqual(base_fail["baseline_stage"], "build_failed")
+        self.assertEqual(base_fail["baseline_reason"], "build_error")
         self.assertEqual(base_fail["build_failed"], [])
+        self.assertEqual(base_fail["not_run"], ["kill", "broken-compile", "runtime-panic"])
+        self.assertIsNone(base_fail["kill_rate"])
+        self._assert_partition(base_fail, ["kill", "broken-compile", "runtime-panic"])
 
         # Missing rustc toolchain classifies as build_failed, never survived.
         rust_file.write_text(src)
@@ -360,7 +377,7 @@ class ReplayTest(unittest.TestCase):
             self.assertEqual(report["build_failed"], [])
             self.assertEqual(list(target_dir.iterdir()), subdirs)
 
-            # Broken compile goes to build_failed; runtime panic goes to survived with error.
+            # Broken compile goes to build_failed (and inconclusive); runtime panic goes to inconclusive (crash).
             (ws / "adapter.json").write_text(json.dumps({
                 "language": "cargo",
                 "source": "crates/core/src/lib.rs",
@@ -376,9 +393,12 @@ class ReplayTest(unittest.TestCase):
             diag = replay.audit(ws, vectors, cargo_target_dir=target_dir)
             self.assertEqual(diag["killed"], ["skip-oracle"])
             self.assertEqual(diag["build_failed"], ["compile-err"])
-            self.assertEqual(diag["survived"], ["panic-err"])
+            self.assertEqual(diag["survived"], [])
+            self.assertEqual(diag["inconclusive"], ["compile-err", "panic-err"])
+            self.assertEqual(diag["inconclusive_witnesses"]["panic-err"]["reason"], "crash")
             self.assertIn("compile-err", diag["build_failed_witnesses"])
             self.assertIn("error", diag["build_failed_witnesses"]["compile-err"]["error"].lower())
+            self._assert_partition(diag, ["skip-oracle", "compile-err", "panic-err"])
 
     def test_cargo_vendored_offline_config_works(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -513,3 +533,191 @@ class ReplayTest(unittest.TestCase):
             root_toml.write_text(orig_root_toml.replace('"crates/cli"', '"../outside"'))
             with self.assertRaisesRegex(ValueError, "escapes adapter"):
                 replay.run(ws, vectors, cargo_target_dir=target_dir)
+
+    def _assert_partition(self, report: dict, expected_ids: list[str]) -> None:
+        self.assertEqual(report["registered_mutants"], expected_ids)
+        self.assertEqual(report["registered_count"], len(expected_ids))
+        groups = (report["killed"], report["survived"], report["inconclusive"], report["not_run"])
+        combined = [name for group in groups for name in group]
+        self.assertEqual(len(combined), len(set(combined)))
+        self.assertEqual(set(combined), set(expected_ids))
+        self.assertEqual(len(expected_ids), sum(len(group) for group in groups))
+        self.assertTrue(set(report["build_failed"]).issubset(set(report["inconclusive"])))
+
+    def test_audit_g1_bad_baseline_stops_scoring_and_marks_not_run(self):
+        self.rows = [[0, 0]]
+        original = "print(json.dumps([[i, 1] for i in xs]))"
+        modified = "print(json.dumps([[i,  1] for i in xs]))"
+        self.program.write_text("import json, sys\nxs=json.load(sys.stdin)\n" + original + "\n")
+        mutant = dict(id="format-only", old=original, new=modified, case=0)
+        with patch.object(replay, "capture", wraps=replay.capture) as capture:
+            report = self.check_audit(mutant, bits=False)
+            self.assertEqual([call.args[-1] for call in capture.call_args_list], ["baseline"])
+        self.assertTrue(report["baseline_ran"])
+        self.assertFalse(report["baseline_matched"])
+        self.assertEqual(report["baseline_stage"], "mismatch")
+        self.assertEqual(report["baseline_reason"], "mismatch")
+        self.assertTrue(report["scoring_stopped"])
+        self.assertEqual(report["mismatch_count"], 1)
+        self.assertEqual(report["counterexamples"][0]["observed"], [0, 1])
+        self.assertEqual(report["killed"], [])
+        self.assertEqual(report["survived"], [])
+        self.assertEqual(report["build_failed"], [])
+        self.assertEqual(report["inconclusive"], [])
+        self.assertEqual(report["not_run"], ["format-only"])
+        self.assertIsNone(report["kill_rate"])
+        self.assertEqual(report["not_run_witnesses"]["format-only"]["reason"], "baseline_mismatch")
+        self.assertNotIn("error", report["not_run_witnesses"]["format-only"])
+        self.assertEqual(report["regression_lock"]["cases"], [0])
+        self._assert_partition(report, ["format-only"])
+
+    def test_audit_g2_invalid_output_crash_and_timeout_are_inconclusive(self):
+        self.rows = [[0, 0]]
+        original = "print(json.dumps([[i, 0] for i in xs]))"
+        self.program.write_text("import json, sys\nxs=json.load(sys.stdin)\n" + original + "\n")
+        mutants = [
+            dict(id="empty-array", old=original, new="print('[]')", case=0),
+            dict(id="truncated-json", old=original, new="print('[[0,')", case=0),
+            dict(id="crash-exit", old=original, new="raise SystemExit(7)", case=0),
+        ]
+        report = self.check_audit(*mutants, bits=False)
+        self.assertTrue(report["baseline_ran"])
+        self.assertTrue(report["baseline_matched"])
+        self.assertEqual(report["killed"], [])
+        self.assertEqual(report["survived"], [])
+        self.assertEqual(report["build_failed"], [])
+        self.assertEqual(report["not_run"], [])
+        self.assertEqual(report["inconclusive"], ["empty-array", "truncated-json", "crash-exit"])
+        self.assertIsNone(report["kill_rate"])
+        self.assertEqual(report["inconclusive_witnesses"]["empty-array"]["reason"], "invalid_output")
+        self.assertEqual(report["inconclusive_witnesses"]["truncated-json"]["reason"], "invalid_output")
+        self.assertEqual(report["inconclusive_witnesses"]["crash-exit"]["reason"], "crash")
+        self._assert_partition(report, ["empty-array", "truncated-json", "crash-exit"])
+
+        # Mutant timeout classifies as inconclusive(timeout), never survived.
+        real_capture = replay.capture
+
+        def timeout_mutant(argv, cwd, payload, label, **kwargs):
+            if label == "empty-array":
+                raise TimeoutError("empty-array timed out")
+            return real_capture(argv, cwd, payload, label, **kwargs)
+
+        with patch.object(replay, "capture", side_effect=timeout_mutant):
+            t_report = self.check_audit(mutants[0], bits=False)
+        self.assertEqual(t_report["inconclusive"], ["empty-array"])
+        self.assertEqual(t_report["survived"], [])
+        self.assertEqual(t_report["inconclusive_witnesses"]["empty-array"]["reason"], "timeout")
+        self._assert_partition(t_report, ["empty-array"])
+
+    def test_audit_validates_manifest_before_executing_baseline(self):
+        self.rows = [[0, 0]]
+        self.program.write_text("print('[[0,0]]')")
+        bad_manifests = [
+            [],
+            [dict(id="dup", old="0,0", new="0,1", case=0), dict(id="dup", old="[[0", new="[[ 0", case=0)],
+            [dict(id="", old="0,0", new="0,1", case=0)],
+            [dict(id="bad-case", old="0,0", new="0,1", case=1)],
+            [dict(id="missing-site", old="absent", new="present", case=0)],
+            [dict(id="bad-field", old="0,0", new="0,1", case=0, field=0)],
+            [dict(id="bad-assertion", old="0,0", new="0,1", case=0, assertion="   ")],
+            [dict(id="extra-key", old="0,0", new="0,1", case=0, bogus=True)],
+        ]
+        for mutants in bad_manifests:
+            with self.subTest(mutants=mutants), patch.object(replay, "capture", wraps=replay.capture) as capture:
+                (self.root / "adapter.json").write_text(
+                    json.dumps(dict(language="python", source=self.program.name, mutants=mutants, output_bits=False))
+                )
+                with self.assertRaises(ValueError):
+                    replay.audit(self.root, self.rows)
+                capture.assert_not_called()
+
+        # Missing mutants key and duplicate JSON keys in adapter.json fail closed before running.
+        for raw in (
+            json.dumps(dict(language="python", source=self.program.name, output_bits=False)),
+            '{"language":"python","source":"policy.py","mutants":[],"mutants":[{"id":"a","old":"0,0","new":"0,1","case":0}]}',
+        ):
+            with self.subTest(raw=raw), patch.object(replay, "capture", wraps=replay.capture) as capture:
+                (self.root / "adapter.json").write_text(raw)
+                with self.assertRaises(ValueError):
+                    replay.audit(self.root, self.rows)
+                capture.assert_not_called()
+
+    def test_audit_target_field_assertion_and_wrong_row_isolation(self):
+        self.rows = [
+            [{"case": "c0"}, {"id": "9007199254740993", "tags": "null"}],
+            [{"case": "c1"}, {"id": "9007199254740993", "tags": "null"}],
+        ]
+        src = (
+            "import json\n"
+            "rows = [\n"
+            "    [{'case': 'c0'}, {'id': '9007199254740993', 'tags': 'null'}],\n"
+            "    [{'case': 'c1'}, {'id': '9007199254740993', 'tags': 'null'}],\n"
+            "]\n"
+            "print(json.dumps(rows))\n"
+        )
+        self.program.write_text(src)
+        mutants = [
+            dict(
+                id="hit-target-field",
+                old="'case': 'c0'}, {'id': '9007199254740993'",
+                new="'case': 'c0'}, {'id': '9007199254740992'",
+                case=0,
+                field="id",
+                assertion="I01.id",
+            ),
+            dict(
+                id="hit-other-field",
+                old="'case': 'c0'}, {'id': '9007199254740993', 'tags': 'null'",
+                new="'case': 'c0'}, {'id': '9007199254740993', 'tags': 'empty_list'",
+                case=0,
+                field=[1, "id"],
+                assertion="I01.id",
+            ),
+            dict(
+                id="hit-other-row",
+                old="'case': 'c1'}, {'id': '9007199254740993'",
+                new="'case': 'c1'}, {'id': '9007199254740992'",
+                case=0,
+                field=[1, "id"],
+            ),
+            dict(
+                id="equivalent",
+                old="print(json.dumps(rows))",
+                new="print(json.dumps( rows ))",
+                case=0,
+                field="id",
+            ),
+        ]
+        report = self.check_audit(*mutants, bits=False)
+        self.assertTrue(report["baseline_matched"])
+        self.assertEqual(report["killed"], ["hit-target-field"])
+        self.assertEqual(report["survived"], ["hit-other-field", "hit-other-row", "equivalent"])
+        self.assertEqual(report["inconclusive"], [])
+        self.assertEqual(report["not_run"], [])
+        self.assertEqual(report["kill_rate"], 0.25)
+        w_kill = report["mutation_witnesses"]["hit-target-field"]
+        self.assertEqual(w_kill["field"], "id")
+        self.assertEqual(w_kill["assertion"], "I01.id")
+        self.assertEqual(w_kill["target_expected"], "9007199254740993")
+        self.assertEqual(w_kill["target_observed"], "9007199254740992")
+        self.assertEqual(w_kill["reason"], "target_diverged")
+        w_other = report["surviving_witnesses"]["hit-other-field"]
+        self.assertEqual(w_other["reason"], "target_unchanged")
+        self.assertEqual(w_other["total_differences"], 1)
+        self.assertEqual(w_other["target_expected"], "9007199254740993")
+        self.assertEqual(w_other["target_observed"], "9007199254740993")
+        self._assert_partition(report, [m["id"] for m in mutants])
+
+        # replay.run() enforces target field as well: changing only unrelated field survives.
+        (self.root / "adapter.json").write_text(
+            json.dumps(dict(language="python", source=self.program.name, mutants=[mutants[0]], output_bits=False))
+        )
+        witnesses = {}
+        self.assertEqual(replay.run(self.root, self.rows, witnesses=witnesses), ["hit-target-field"])
+        self.assertEqual(witnesses["hit-target-field"]["assertion"], "I01.id")
+        self.assertEqual(witnesses["hit-target-field"]["target_observed"], "9007199254740992")
+        (self.root / "adapter.json").write_text(
+            json.dumps(dict(language="python", source=self.program.name, mutants=[mutants[1]], output_bits=False))
+        )
+        with self.assertRaisesRegex(ValueError, "hit-other-field survived case 0"):
+            replay.run(self.root, self.rows)

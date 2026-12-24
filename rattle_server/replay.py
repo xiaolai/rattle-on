@@ -36,6 +36,8 @@ _ALLOWED_CONFIG_KEYS = {
 _DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 _CARGO_TARGET_TABLES = ("lib", "bin", "example", "test", "bench")
 _ALLOWED_CARGO_SOURCE_KEYS = {"replace-with", "directory", "local-registry"}
+_REQUIRED_MUTANT_KEYS = {"id", "old", "new", "case"}
+_ALLOWED_MUTANT_KEYS = _REQUIRED_MUTANT_KEYS | {"field", "assertion"}
 
 
 class BuildError(ValueError):
@@ -313,7 +315,7 @@ def _load_adapter(adapter: Path, *, allow_build_rs: bool = False) -> dict:
     manifest_path = adapter_path / "adapter.json"
     if manifest_path.is_symlink() or not manifest_path.is_file():
         raise ValueError("missing adapter.json")
-    config = json.loads(manifest_path.read_text())
+    config = json.loads(manifest_path.read_text(), object_pairs_hook=_object)
     if not isinstance(config, dict):
         raise ValueError("unknown adapter")
     language = config.get("language")
@@ -361,19 +363,144 @@ def _load_adapter(adapter: Path, *, allow_build_rs: bool = False) -> dict:
     return spec
 
 
-def _validate_mutant(mutant, original: str, vector_count: int, seen: set[str]) -> tuple[str, str, str, int]:
-    if type(mutant) is not dict or set(mutant) != {"id", "old", "new", "case"}:
+def _values_equal(a, b) -> bool:
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_values_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_values_equal(a[k], b[k]) for k in a)
+    return a == b
+
+
+def _validate_target_field(name: str, field, row: list) -> list:
+    if type(field) is int:
+        if not 1 <= field < len(row):
+            raise ValueError(f"{name} invalid target field")
+        return [field]
+    if type(field) is str:
+        if not field or len(row) != 2 or type(row[1]) is not dict or field not in row[1]:
+            raise ValueError(f"{name} invalid target field")
+        return [1, field]
+    if type(field) is list and field:
+        first = field[0]
+        if type(first) is not int or not 1 <= first < len(row):
+            raise ValueError(f"{name} invalid target field")
+        cur = row[first]
+        for seg in field[1:]:
+            if type(cur) is list:
+                if type(seg) is not int or not 0 <= seg < len(cur):
+                    raise ValueError(f"{name} invalid target field")
+                cur = cur[seg]
+            elif type(cur) is dict:
+                if type(seg) is not str or seg not in cur:
+                    raise ValueError(f"{name} invalid target field")
+                cur = cur[seg]
+            else:
+                raise ValueError(f"{name} invalid target field")
+        return list(field)
+    raise ValueError(f"{name} invalid target field")
+
+
+def _extract_field(row: list, path: list | None):
+    if path is None:
+        return row
+    cur = row
+    for seg in path:
+        cur = cur[seg]
+    return cur
+
+
+def _validate_mutant(mutant, original: str, vectors: list, seen: set[str]) -> dict:
+    if type(mutant) is not dict:
+        raise ValueError("malformed mutant")
+    keys = set(mutant)
+    if not _REQUIRED_MUTANT_KEYS.issubset(keys) or not keys.issubset(_ALLOWED_MUTANT_KEYS):
         raise ValueError("malformed mutant")
     name, old, new, index = (mutant[k] for k in ("id", "old", "new", "case"))
     if not isinstance(name, str) or not name.strip() or name in seen:
         raise ValueError("invalid or duplicate mutant ID")
-    if type(index) is not int or not 0 <= index < vector_count:
+    if type(index) is not int or not 0 <= index < len(vectors):
         raise ValueError(f"{name} invalid case")
     if (not isinstance(old, str) or not isinstance(new, str)
             or old == new or not old or old not in original
             or original.find(old) != original.rfind(old)):
         raise ValueError(f"{name} invalid mutation site")
-    return name, old, new, index
+    field = None
+    field_path = None
+    if "field" in mutant:
+        field = mutant["field"]
+        field_path = _validate_target_field(name, field, vectors[index])
+    assertion = None
+    if "assertion" in mutant:
+        assertion = mutant["assertion"]
+        if type(assertion) is not str or not assertion.strip():
+            raise ValueError(f"{name} invalid assertion")
+    return {
+        "id": name,
+        "old": old,
+        "new": new,
+        "case": index,
+        "field": list(field) if isinstance(field, list) else field,
+        "field_path": field_path,
+        "assertion": assertion,
+    }
+
+
+def _validate_mutants(mutants: list, original: str, vectors: list) -> list[dict]:
+    if not isinstance(mutants, list) or not mutants:
+        raise ValueError("missing mutants")
+    validated = []
+    seen = set()
+    for mutant in mutants:
+        entry = _validate_mutant(mutant, original, vectors, seen)
+        seen.add(entry["id"])
+        validated.append(entry)
+    return validated
+
+
+def _classify_execution_error(exc: Exception) -> str:
+    if isinstance(exc, BuildError):
+        return "build_error"
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    if isinstance(exc, _ProcessError):
+        return "crash"
+    if isinstance(exc, (ValueError, json.JSONDecodeError)):
+        return "invalid_output"
+    return "runtime_error"
+
+
+def _build_witness(
+    item: dict,
+    vectors: list,
+    *,
+    observed,
+    total_differences: int,
+    reason: str,
+    actual_row=None,
+    error: Exception | None = None,
+) -> dict:
+    index = item["case"]
+    expected_row = vectors[index]
+    witness = {
+        "case": index,
+        "expected": expected_row,
+        "observed": observed,
+        "total_differences": total_differences,
+        "reason": reason,
+    }
+    if item["field_path"] is not None:
+        witness["field"] = item["field"]
+        witness["target_expected"] = _extract_field(expected_row, item["field_path"])
+        witness["target_observed"] = (
+            _extract_field(actual_row, item["field_path"]) if actual_row is not None else None
+        )
+    if item["assertion"] is not None:
+        witness["assertion"] = item["assertion"]
+    if error is not None:
+        witness["error"] = str(error)[:500]
+    return witness
 
 
 def _validate_output_rows(data, vectors: list, bits: bool, label: str) -> list:
@@ -529,6 +656,8 @@ class _AdapterRunner:
     def _run_exec(self, argv, cwd, label):
         try:
             return capture(argv, cwd, self.inputs, label)
+        except TimeoutError:
+            raise
         except OSError as exc:
             raise BuildError(f"{label} toolchain error: {exc}") from exc
 
@@ -631,25 +760,34 @@ def run(
     inputs = _validate_vectors(vectors)
     spec = _load_adapter(adapter, allow_build_rs=allow_build_rs)
     original = spec["original"]
+    validated_mutants = _validate_mutants(spec["mutants"], original, vectors)
     with _AdapterRunner(spec, vectors, inputs, cargo_target_dir=cargo_target_dir) as runner:
         for i, actual in enumerate(runner.execute(original, "baseline")):
-            if actual != vectors[i]:
+            if not _values_equal(actual, vectors[i]):
                 raise ValueError(f"case {i} expected {vectors[i]}, got {actual}")
         killed = []
-        seen = set()
-        for mutant in spec["mutants"]:
-            name, old, new, index = _validate_mutant(mutant, original, len(vectors), seen)
-            seen.add(name)
+        for item in validated_mutants:
+            name, old, new, index = item["id"], item["old"], item["new"], item["case"]
+            path = item["field_path"]
             actual = runner.execute(original.replace(old, new), name)
-            if actual[index] == vectors[index]:
+            target_expected = _extract_field(vectors[index], path)
+            target_observed = _extract_field(actual[index], path)
+            if _values_equal(target_observed, target_expected):
                 raise ValueError(f"{name} survived case {index}")
             if witnesses is not None:
-                witnesses[name] = dict(
+                entry = dict(
                     case=index,
                     expected=vectors[index],
                     observed=actual[index],
-                    differences=sum(a != b for a, b in zip(actual, vectors)),
+                    differences=sum(not _values_equal(a, b) for a, b in zip(actual, vectors)),
                 )
+                if path is not None:
+                    entry["field"] = item["field"]
+                    entry["target_expected"] = target_expected
+                    entry["target_observed"] = target_observed
+                if item["assertion"] is not None:
+                    entry["assertion"] = item["assertion"]
+                witnesses[name] = entry
             killed.append(name)
     return killed
 
@@ -673,38 +811,61 @@ def audit(
     allow_build_rs: bool = False,
     cargo_target_dir: Path | None = None,
 ) -> dict:
-    """Diagnostic replay for audit: never aborts on first mismatch, build failure, or surviving mutant."""
+    """Diagnostic replay for audit: validate manifest first, stop scoring on bad baseline, keep terminal states disjoint."""
     if type(max_counterexamples) is not int or max_counterexamples < 1:
         raise ValueError("invalid max_counterexamples")
     inputs = _validate_vectors(vectors)
     spec = _load_adapter(adapter, allow_build_rs=allow_build_rs)
     original = spec["original"]
+    validated_mutants = _validate_mutants(spec["mutants"], original, vectors)
+    registered_mutants = [item["id"] for item in validated_mutants]
 
     with _AdapterRunner(spec, vectors, inputs, cargo_target_dir=cargo_target_dir) as runner:
         try:
             baseline_rows = runner.execute(original, "baseline")
         except (ValueError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+            reason = _classify_execution_error(exc)
+            baseline_build_failed = isinstance(exc, BuildError)
             return {
                 "baseline_ran": False,
                 "baseline_matched": False,
-                "baseline_build_failed": isinstance(exc, BuildError),
+                "baseline_build_failed": baseline_build_failed,
+                "baseline_stage": "build_failed" if baseline_build_failed else "execution_error",
+                "baseline_reason": reason,
+                "scoring_stopped": True,
                 "error": str(exc)[:500],
                 "cases": len(vectors),
                 "mismatch_count": 0,
                 "counterexamples": [],
+                "registered_mutants": registered_mutants,
+                "registered_count": len(registered_mutants),
+                "kill_rate": None,
                 "killed": [],
                 "survived": [],
                 "build_failed": [],
+                "inconclusive": [],
+                "not_run": list(registered_mutants),
                 "mutation_witnesses": {},
                 "surviving_witnesses": {},
                 "build_failed_witnesses": {},
+                "inconclusive_witnesses": {},
+                "not_run_witnesses": {
+                    item["id"]: _build_witness(
+                        item,
+                        vectors,
+                        observed=None,
+                        total_differences=0,
+                        reason="baseline_failed",
+                    )
+                    for item in validated_mutants
+                },
                 "regression_lock": _regression_lock(vectors, set()),
             }
 
         counterexamples = []
         mismatched_indices = set()
         for i, (actual, expected) in enumerate(zip(baseline_rows, vectors)):
-            if actual != expected:
+            if not _values_equal(actual, expected):
                 mismatched_indices.add(i)
                 if len(counterexamples) < max_counterexamples:
                     counterexamples.append({
@@ -714,66 +875,130 @@ def audit(
                         "observed": actual,
                     })
 
+        if mismatched_indices:
+            return {
+                "baseline_ran": True,
+                "baseline_matched": False,
+                "baseline_build_failed": False,
+                "baseline_stage": "mismatch",
+                "baseline_reason": "mismatch",
+                "scoring_stopped": True,
+                "cases": len(vectors),
+                "mismatch_count": len(mismatched_indices),
+                "counterexamples": counterexamples,
+                "registered_mutants": registered_mutants,
+                "registered_count": len(registered_mutants),
+                "kill_rate": None,
+                "killed": [],
+                "survived": [],
+                "build_failed": [],
+                "inconclusive": [],
+                "not_run": list(registered_mutants),
+                "mutation_witnesses": {},
+                "surviving_witnesses": {},
+                "build_failed_witnesses": {},
+                "inconclusive_witnesses": {},
+                "not_run_witnesses": {
+                    item["id"]: _build_witness(
+                        item,
+                        vectors,
+                        observed=None,
+                        total_differences=0,
+                        reason="baseline_mismatch",
+                    )
+                    for item in validated_mutants
+                },
+                "regression_lock": _regression_lock(vectors, mismatched_indices),
+            }
+
         killed = []
         survived = []
         build_failed = []
-        seen = set()
+        inconclusive = []
         mutation_witnesses = {}
         surviving_witnesses = {}
         build_failed_witnesses = {}
-        locked_indices = set(mismatched_indices)
+        inconclusive_witnesses = {}
+        locked_indices = set()
 
-        for mutant in spec["mutants"]:
-            name, old, new, index = _validate_mutant(mutant, original, len(vectors), seen)
-            seen.add(name)
+        for item in validated_mutants:
+            name, old, new, index = item["id"], item["old"], item["new"], item["case"]
+            path = item["field_path"]
             locked_indices.add(index)
             try:
                 actual = runner.execute(original.replace(old, new), name)
             except BuildError as exc:
                 build_failed.append(name)
-                build_failed_witnesses[name] = {
-                    "case": index,
-                    "expected": vectors[index],
-                    "observed": None,
-                    "total_differences": 0,
-                    "error": str(exc)[:500],
-                }
+                inconclusive.append(name)
+                witness = _build_witness(
+                    item,
+                    vectors,
+                    observed=None,
+                    total_differences=0,
+                    reason="build_error",
+                    error=exc,
+                )
+                build_failed_witnesses[name] = witness
+                inconclusive_witnesses[name] = witness
                 continue
-            except (ValueError, TimeoutError, json.JSONDecodeError, OSError) as exc:
-                survived.append(name)
-                surviving_witnesses[name] = {
-                    "case": index,
-                    "expected": vectors[index],
-                    "observed": None,
-                    "total_differences": 0,
-                    "error": str(exc)[:500],
-                }
+            except (TimeoutError, _ProcessError, ValueError, json.JSONDecodeError, OSError) as exc:
+                inconclusive.append(name)
+                inconclusive_witnesses[name] = _build_witness(
+                    item,
+                    vectors,
+                    observed=None,
+                    total_differences=0,
+                    reason=_classify_execution_error(exc),
+                    error=exc,
+                )
                 continue
-            total_differences = sum(a != b for a, b in zip(actual, vectors))
-            witness = {
-                "case": index,
-                "expected": vectors[index],
-                "observed": actual[index],
-                "total_differences": total_differences,
-            }
-            if actual[index] != vectors[index]:
+            total_differences = sum(not _values_equal(a, b) for a, b in zip(actual, vectors))
+            target_expected = _extract_field(vectors[index], path)
+            target_observed = _extract_field(actual[index], path)
+            if not _values_equal(target_observed, target_expected):
                 killed.append(name)
-                mutation_witnesses[name] = witness
+                mutation_witnesses[name] = _build_witness(
+                    item,
+                    vectors,
+                    observed=actual[index],
+                    total_differences=total_differences,
+                    reason="target_diverged",
+                    actual_row=actual[index],
+                )
             else:
                 survived.append(name)
-                surviving_witnesses[name] = witness
+                surviving_witnesses[name] = _build_witness(
+                    item,
+                    vectors,
+                    observed=actual[index],
+                    total_differences=total_differences,
+                    reason="target_unchanged",
+                    actual_row=actual[index],
+                )
 
+    kill_rate = (len(killed) / len(registered_mutants)) if (not inconclusive and registered_mutants) else None
     return {
         "baseline_ran": True,
-        "baseline_matched": len(mismatched_indices) == 0,
+        "baseline_matched": True,
+        "baseline_build_failed": False,
+        "baseline_stage": "passed",
+        "baseline_reason": None,
+        "scoring_stopped": False,
         "cases": len(vectors),
-        "mismatch_count": len(mismatched_indices),
-        "counterexamples": counterexamples,
+        "mismatch_count": 0,
+        "counterexamples": [],
+        "registered_mutants": registered_mutants,
+        "registered_count": len(registered_mutants),
+        "kill_rate": kill_rate,
         "killed": killed,
         "survived": survived,
         "build_failed": build_failed,
+        "inconclusive": inconclusive,
+        "not_run": [],
         "mutation_witnesses": mutation_witnesses,
         "surviving_witnesses": surviving_witnesses,
         "build_failed_witnesses": build_failed_witnesses,
+        "inconclusive_witnesses": inconclusive_witnesses,
+        "not_run_witnesses": {},
         "regression_lock": _regression_lock(vectors, locked_indices),
     }
