@@ -11,7 +11,7 @@ from verification.check import run_suite
 
 
 EXPECTED = {
-    "server": "auth candidate docker identifiers install replay service smoke_worker spool upstream verification",
+    "server": "auth candidate docker go_module identifiers install project_evidence project_runner replay service smoke_worker spool upstream verification",
     "mcp": "bridge http pools",
 }
 
