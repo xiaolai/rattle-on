@@ -4,7 +4,7 @@
 
 Rattle On is a development server for engineers and coding agents. It uses [Rattle](https://github.com/anthropics/rattle) to check a small, executable model of a rule, then gives you a set of inputs and expected outputs you can reuse across implementations. Your application can stay in Go, Python, Rust, or another language with a suitable adapter.
 
-[Run with Docker](#run-with-docker) · [Try the example](#quick-start) · [Try the skill](#try-the-rattle-on-skill) · [See the results](#how-many-known-bugs-did-the-tests-catch) · [Connect an agent](#connect-a-coding-agent) · [Register a project](#bring-your-own-project) · [Host a worker](docs/SELF-HOSTING.md) · [Changelog](CHANGELOG.md)
+[Run with Docker](#run-with-docker) · [Try the example](#quick-start) · [Try the skill](#try-the-rattle-on-skill) · [See the results](#how-many-known-bugs-did-the-tests-catch) · [Connect an agent](#connect-a-coding-agent) · [Register a project](#bring-your-own-project) · [Host a worker](docs/SELF-HOSTING.md) · [Changelog](CHANGELOG)
 
 ## Run with Docker
 
