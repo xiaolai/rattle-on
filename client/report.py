@@ -9,7 +9,7 @@ from typing import Any
 from rattle_server import replay
 
 REPORT_SCHEMA_VERSION = 1
-RUNNER_VERSION = "0.2.0"
+RUNNER_VERSION = "0.0.2"
 _REQUIRED_SCENARIO_KEYS = {"id", "input_type", "access_action", "writes", "reuses_input", "compare_fields"}
 _CASE_DESCRIPTOR_KEYS = {"case", "case_id", "input_type", "access_action", "writes", "reuses_input", "compared_fields"}
 

@@ -15,14 +15,14 @@ The distribution adds the `demo` and `mcp` launchers to that worker. An older
 local build from the Git commit alone lacks these commands.
 
 ```sh
-docker run --rm --init --network none xiaolai/rattle-on:deb4333 demo
+docker run --rm --init --network none xiaolai/rattle-on:0.0.2 demo
 ```
 
 Look for **`Demo passed`**. The demo proves the bundled `admission` rule, replays 256 cases in Python, Go, and Rust, catches three deliberate mistakes in each language, and checks the MCP connection. Docker removes the container when it exits.
 
 Docker needs network access to download the image once. The container runs
 offline. On a disconnected host, [load an archive](#load-and-start-the-worker)
-and substitute `rattleon:local` for `xiaolai/rattle-on:deb4333`.
+and substitute `rattleon:local` for `xiaolai/rattle-on:0.0.2`.
 
 ### Refresh the cached image
 
@@ -30,12 +30,12 @@ If a local build already uses the same tag, pull the published image and
 check that both launchers resolve under `/usr/local/bin`.
 
 ```sh
-docker pull xiaolai/rattle-on:deb4333
-docker run --rm --init --network none xiaolai/rattle-on:deb4333 sh -ec 'command -v demo; command -v mcp'
+docker pull xiaolai/rattle-on:0.0.2
+docker run --rm --init --network none xiaolai/rattle-on:0.0.2 sh -ec 'command -v demo; command -v mcp'
 ```
 
-The Docker Hub manifest tested with both commands is
-`sha256:0f4b8b573cae051f61ba20a52cc143809aa4c24fc1915d2bb86517c96b89d12b`.
+Inspect the pulled image manifest digest with
+`docker inspect --format '{{index .RepoDigests 0}}' xiaolai/rattle-on:0.0.2`.
 
 ## Connect a trusted coding agent
 
@@ -47,14 +47,14 @@ fresh worker. Jobs and results disappear when the container exits.
   "mcpServers": {
     "rattle": {
       "command": "docker",
-      "args": ["run", "--rm", "-i", "--init", "--network", "none", "xiaolai/rattle-on:deb4333", "mcp"]
+      "args": ["run", "--rm", "-i", "--init", "--network", "none", "xiaolai/rattle-on:0.0.2", "mcp"]
     }
   }
 }
 ```
 
 If the client times out during the first download, run
-`docker pull xiaolai/rattle-on:deb4333` before reconnecting.
+`docker pull xiaolai/rattle-on:0.0.2` before reconnecting.
 Keep `-i` for stdin and omit `-t` so terminal formatting stays out of the protocol.
 
 This connection has full worker operator access. Use it only with trusted
@@ -67,10 +67,10 @@ Omit the image command to run the default worker. Mount a named volume
 to keep jobs and results across sessions.
 
 ```sh
-docker pull xiaolai/rattle-on:deb4333
+docker pull xiaolai/rattle-on:0.0.2
 docker run -d --name rattleon --network none --init \
   -v rattleon-state:/home/worker/.local/state/rattle-server \
-  xiaolai/rattle-on:deb4333
+  xiaolai/rattle-on:0.0.2
 docker inspect --format '{{.State.Health.Status}}' rattleon
 ```
 

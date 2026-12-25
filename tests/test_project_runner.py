@@ -1,10 +1,14 @@
 """Generic integration tests for client.runner + go-module project workflow (WI-004)."""
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from client import project as project_cfg
 from client import report as project_report
@@ -275,3 +279,110 @@ class ProjectRunnerTests(unittest.TestCase):
         cfg, cfg_dir = project_cfg.load_project_config(fixed)
         self.assertEqual(cfg.mode, "go-module")
         self.assertEqual(cfg_dir, rattle_dir.resolve())
+
+    def test_cli_fail_closed_exit_codes_and_allow_diagnostic_pass(self):
+        cases = [
+            ("VERIFIED", [], 0),
+            ("VERIFIED", ["--allow-diagnostic-pass"], 0),
+            ("DIAGNOSTIC_PASS", [], 2),
+            ("DIAGNOSTIC_PASS", ["--allow-diagnostic-pass"], 0),
+            ("DIAGNOSTIC_FAIL", [], 1),
+            ("DIAGNOSTIC_FAIL", ["--allow-diagnostic-pass"], 1),
+            ("ERROR", [], 1),
+            ("ERROR", ["--allow-diagnostic-pass"], 1),
+            ("INVALID_EVIDENCE", [], 1),
+            ("INVALID_EVIDENCE", ["--allow-diagnostic-pass"], 1),
+            ("UNKNOWN_STATUS", [], 1),
+            ("UNKNOWN_STATUS", ["--allow-diagnostic-pass"], 1),
+        ]
+        cfg = self._config()
+        for status, extra_args, expected_code in cases:
+            with self.subTest(status=status, extra_args=extra_args):
+                fake_report = {"run": {"status": status, "runner_version": project_report.RUNNER_VERSION}}
+                stdout = io.StringIO()
+                with (
+                    mock.patch.object(project_cfg, "load_project_config", return_value=(cfg, self.tmp)),
+                    mock.patch.object(project_runner, "run_project_from_config", return_value=fake_report),
+                    mock.patch.object(sys, "stdout", stdout),
+                ):
+                    code = project_runner.main(["--project", str(self.tmp), *extra_args])
+                self.assertEqual(code, expected_code)
+                emitted = json.loads(stdout.getvalue())
+                self.assertEqual(emitted["run"]["status"], status)
+
+    def test_cli_subprocess_diagnostic_pass_exit_codes_preserve_json_status(self):
+        fixed = self.tmp / "cli-fixed"
+        _build_generic_engine(fixed, buggy_nested=False)
+        driver = self.tmp / "cli-driver"
+        _write_clean_driver(driver)
+        rattle_dir = fixed / ".rattleon"
+        rattle_dir.mkdir()
+        (rattle_dir / "vectors.json").write_text(json.dumps(self.vectors), encoding="utf-8")
+        (rattle_dir / "mutants.json").write_text(json.dumps([{
+            "id": "corrupt-nested-id",
+            "source": "engine/eval.go",
+            "old": 'if action == "nested" {\n\t\tidOut = id\n\t\ttagsOut = tags\n\t}',
+            "new": 'if action == "nested" {\n\t\tidOut = "int64:9007199254740992"\n\t\ttagsOut = tags\n\t}',
+            "case": 2,
+            "field": "id",
+            "assertion": "I01.id",
+        }]), encoding="utf-8")
+        (rattle_dir / "scenarios.json").write_text(
+            json.dumps({"required": self.required_scenarios, "cases": self.case_descriptors}),
+            encoding="utf-8",
+        )
+        (rattle_dir / "project.json").write_text(json.dumps({
+            "schema_version": 1,
+            "mode": "go-module",
+            "module": "example.test/hostengine",
+            "entry_package": "cmd/replay",
+            "business_packages": ["engine"],
+            "mutable_files": ["engine/eval.go"],
+            "design": {
+                "vectors": "vectors.json",
+                "scenarios": "scenarios.json",
+                "mutants": "mutants.json",
+                "proof_status": "diagnostic_only",
+            },
+            "entry_driver": {"dir": str(driver)},
+        }), encoding="utf-8")
+
+        repo_root = Path(__file__).resolve().parents[1]
+        gocache = self.tmp / "gocache"
+        gocache.mkdir()
+        out_default = self.tmp / "report-default.json"
+        res_default = subprocess.run(
+            [
+                sys.executable, "-m", "client.runner",
+                "--project", str(fixed),
+                "--gocache", str(gocache),
+                "--out", str(out_default),
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=240,
+        )
+        self.assertEqual(res_default.returncode, 2, res_default.stderr)
+        rep_default = json.loads(out_default.read_text(encoding="utf-8"))
+        self.assertEqual(rep_default["run"]["status"], "DIAGNOSTIC_PASS")
+        self.assertEqual(rep_default["run"]["runner_version"], "0.0.2")
+
+        out_allow = self.tmp / "report-allow.json"
+        res_allow = subprocess.run(
+            [
+                sys.executable, "-m", "client.runner",
+                "--project", str(fixed),
+                "--gocache", str(gocache),
+                "--out", str(out_allow),
+                "--allow-diagnostic-pass",
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=240,
+        )
+        self.assertEqual(res_allow.returncode, 0, res_allow.stderr)
+        rep_allow = json.loads(out_allow.read_text(encoding="utf-8"))
+        self.assertEqual(rep_allow["run"]["status"], "DIAGNOSTIC_PASS")
+        self.assertEqual(rep_allow["run"]["runner_version"], "0.0.2")

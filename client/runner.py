@@ -117,6 +117,14 @@ def run_project_from_config(
     return report
 
 
+def _exit_code_for_status(status: str, *, allow_diagnostic_pass: bool = False) -> int:
+    if status == "VERIFIED":
+        return 0
+    if status == "DIAGNOSTIC_PASS":
+        return 0 if allow_diagnostic_pass else 2
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run an opt-in local go-module Rattle On check.")
     parser.add_argument("--project", required=True, type=Path, help="Path to the Go module root")
@@ -125,6 +133,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gomodcache", default=None, help="Optional GOMODCACHE directory")
     parser.add_argument("--gocache", default=None, help="Optional GOCACHE directory")
     parser.add_argument("--budget", type=float, default=go_module.DEFAULT_TOTAL_BUDGET, help="Total wall-clock budget in seconds")
+    parser.add_argument(
+        "--allow-diagnostic-pass",
+        action="store_true",
+        default=False,
+        help=(
+            "Exit 0 on DIAGNOSTIC_PASS (replay and mutants green, proof_status != 'proved') "
+            "while preserving 'status': 'DIAGNOSTIC_PASS' in the JSON report."
+        ),
+    )
     args = parser.parse_args(argv)
 
     cfg, cfg_dir = project_cfg.load_project_config(args.project, args.config)
@@ -142,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         sys.stdout.write(payload)
     status = report["run"]["status"]
-    return 0 if status in ("VERIFIED", "DIAGNOSTIC_PASS") else 1
+    return _exit_code_for_status(status, allow_diagnostic_pass=args.allow_diagnostic_pass)
 
 
 if __name__ == "__main__":

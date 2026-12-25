@@ -4,6 +4,8 @@
 
 Rattle On is a development server for engineers and coding agents. It uses [Rattle](https://github.com/anthropics/rattle) to check a small, executable model of a rule, then gives you a set of inputs and expected outputs you can reuse across implementations. Your application can stay in Go, Python, Rust, or another language with a suitable adapter.
 
+**Current release:** `v0.0.2` (see [VERSION](VERSION) and [Changelog](CHANGELOG)).
+
 [Run with Docker](#run-with-docker) · [Try the example](#quick-start) · [Try the skill](#try-the-rattle-on-skill) · [See the results](#how-many-known-bugs-did-the-tests-catch) · [Connect an agent](#connect-a-coding-agent) · [Register a project](#bring-your-own-project) · [Host a worker](docs/SELF-HOSTING.md) · [Changelog](CHANGELOG)
 
 ## Run with Docker
@@ -20,7 +22,7 @@ On a Mac or ARM machine, run the demo on a compatible Linux host. To keep your a
 **2. Run the demo.** Docker downloads the image (about 3.58 GB) on the first run. The demo itself runs offline.
 
 ```sh
-docker run --rm --init --network none xiaolai/rattle-on:deb4333 demo
+docker run --rm --init --network none xiaolai/rattle-on:0.0.2 demo
 ```
 
 Look for **`Demo passed`**. The demo proves the bundled `admission` rule, replays 256 cases in Python, Go, and Rust, catches three deliberate mistakes in each language, and checks the MCP connection. Docker removes the container when it exits.
@@ -29,7 +31,7 @@ If Docker can't find `demo` or starts the Python SDK's `mcp` command, [refresh t
 
 ### Connect over stdio
 
-**3. Connect your agent on the Linux host.** Each session starts a temporary worker with full operator access. Use a trusted MCP client that supports the `mcpServers` format. If you skipped the demo, run `docker pull xiaolai/rattle-on:deb4333` first to avoid a timeout during download.
+**3. Connect your agent on the Linux host.** Each session starts a temporary worker with full operator access. Use a trusted MCP client that supports the `mcpServers` format. If you skipped the demo, run `docker pull xiaolai/rattle-on:0.0.2` first to avoid a timeout during download.
 
 [Download the JSON configuration](https://raw.githubusercontent.com/xiaolai/rattle-on/main/docs/mcp-docker-hub.json) or copy it below. If you already have servers configured, add just the `rattle` entry to your existing `mcpServers` object.
 
@@ -38,7 +40,7 @@ If Docker can't find `demo` or starts the Python SDK's `mcp` command, [refresh t
   "mcpServers": {
     "rattle": {
       "command": "docker",
-      "args": ["run", "--rm", "-i", "--init", "--network", "none", "xiaolai/rattle-on:deb4333", "mcp"]
+      "args": ["run", "--rm", "-i", "--init", "--network", "none", "xiaolai/rattle-on:0.0.2", "mcp"]
     }
   }
 }
@@ -251,6 +253,18 @@ See [MCP configuration](mcp_bridge/README.md) for HTTPS and local stdio, or [the
 Agents can request registered targets. They cannot upload arbitrary code, supply shell commands, or point the worker at a local checkout. After changing your implementation, register the new revision and verify it again.
 
 See the [registration guide](docs/SELF-HOSTING.md#register-a-trusted-project), [target registry](targets.json), and [example proof runner](verification/design/prove.py).
+
+### Local Go module runner (`client.runner`)
+
+For opt-in local Go module checks configured via `.rattleon/project.json`, run `python3 -m client.runner --project <path>`. Starting in **`v0.0.2`**, CLI exit codes are fail-closed:
+
+| Exit code | Report status (`run.status`) | Meaning |
+| --- | --- | --- |
+| `0` | `VERIFIED` | All checks passed **and** `proof_status == "proved"` (or `DIAGNOSTIC_PASS` only when `--allow-diagnostic-pass` is explicitly passed). |
+| `2` | `DIAGNOSTIC_PASS` | Replay and registered mutations passed, but `proof_status != "proved"` (default fail-closed exit). |
+| `1` | `DIAGNOSTIC_FAIL`, `ERROR`, `INVALID_EVIDENCE`, or other | Replay mismatch, surviving/inconclusive mutant, build/runtime error, drift, or invalid evidence. |
+
+Pass `--allow-diagnostic-pass` when a CI or local diagnostic workflow wants `DIAGNOSTIC_PASS` to exit `0`; the JSON report always keeps `"status": "DIAGNOSTIC_PASS"` unchanged, and failure/error/invalid-evidence statuses always exit `1`.
 
 ## Self-hosting and reference
 
