@@ -262,9 +262,9 @@ For opt-in local Go module checks configured via `.rattleon/project.json`, run `
 | --- | --- | --- |
 | `0` | `VERIFIED` | All checks passed **and** `proof_status == "proved"` (or `DIAGNOSTIC_PASS` only when `--allow-diagnostic-pass` is explicitly passed). |
 | `2` | `DIAGNOSTIC_PASS` | Replay and registered mutations passed, but `proof_status != "proved"` (default fail-closed exit). |
-| `1` | `DIAGNOSTIC_FAIL`, `ERROR`, `INVALID_EVIDENCE`, or other | Replay mismatch, surviving/inconclusive mutant, build/runtime error, drift, or invalid evidence. |
+| `1` | `DIAGNOSTIC_FAIL`, `ERROR`, `INVALID_EVIDENCE`, argument error, or other | Replay mismatch, surviving/inconclusive mutant, build/runtime error, drift, invalid evidence, or malformed CLI invocation. |
 
-Pass `--allow-diagnostic-pass` when a CI or local diagnostic workflow wants `DIAGNOSTIC_PASS` to exit `0`; the JSON report always keeps `"status": "DIAGNOSTIC_PASS"` unchanged, and failure/error/invalid-evidence statuses always exit `1`.
+Pass `--allow-diagnostic-pass` (exact flag; abbreviations are disabled) when a CI or local diagnostic workflow wants `DIAGNOSTIC_PASS` to exit `0`; the JSON report always keeps `"status": "DIAGNOSTIC_PASS"` unchanged, and failure/error/invalid-evidence/usage-error exits always return `1` (exit `2` is reserved strictly for `DIAGNOSTIC_PASS`).
 
 ## Self-hosting and reference
 

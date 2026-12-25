@@ -117,6 +117,13 @@ def run_project_from_config(
     return report
 
 
+class _RunnerArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        # Reserve exit code 2 strictly for DIAGNOSTIC_PASS; usage errors must fail with exit 1.
+        self.print_usage(sys.stderr)
+        self.exit(1, f"{self.prog}: error: {message}\n")
+
+
 def _exit_code_for_status(status: str, *, allow_diagnostic_pass: bool = False) -> int:
     if status == "VERIFIED":
         return 0
@@ -126,7 +133,10 @@ def _exit_code_for_status(status: str, *, allow_diagnostic_pass: bool = False) -
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run an opt-in local go-module Rattle On check.")
+    parser = _RunnerArgumentParser(
+        description="Run an opt-in local go-module Rattle On check.",
+        allow_abbrev=False,
+    )
     parser.add_argument("--project", required=True, type=Path, help="Path to the Go module root")
     parser.add_argument("--config", type=Path, default=None, help="Path to project.json (default: <project>/.rattleon/project.json)")
     parser.add_argument("--out", type=Path, default=None, help="Optional output path for JSON report")

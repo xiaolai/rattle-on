@@ -386,3 +386,29 @@ class ProjectRunnerTests(unittest.TestCase):
         rep_allow = json.loads(out_allow.read_text(encoding="utf-8"))
         self.assertEqual(rep_allow["run"]["status"], "DIAGNOSTIC_PASS")
         self.assertEqual(rep_allow["run"]["runner_version"], "0.0.2")
+
+    def test_cli_usage_errors_and_truncated_opt_in_flag_exit_1(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        bad_invocations = [
+            [],
+            ["--project", str(self.tmp), "--budget", "not-a-number"],
+            ["--project", str(self.tmp), "--allow-diagnostic-pas"],
+        ]
+        for args in bad_invocations:
+            with self.subTest(args=args):
+                stderr = io.StringIO()
+                with mock.patch.object(sys, "stderr", stderr), self.assertRaises(SystemExit) as ctx:
+                    project_runner.main(args)
+                self.assertEqual(ctx.exception.code, 1)
+                self.assertIn("error:", stderr.getvalue())
+
+                res = subprocess.run(
+                    [sys.executable, "-m", "client.runner", *args],
+                    cwd=repo_root,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertEqual(res.stdout, "")
+                self.assertIn("error:", res.stderr)

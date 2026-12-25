@@ -7,8 +7,8 @@ All notable changes to Rattle On are documented in this file.
 ### Fixed
 - **Fail-closed `client.runner` exit codes (`#3098`):**
   - Changed `client/runner.py` CLI exit codes to fail closed by default: `0` only for `VERIFIED`, `2` for `DIAGNOSTIC_PASS` (replay and mutants green, but `proof_status != "proved"`), and `1` for `DIAGNOSTIC_FAIL`, `ERROR`, `INVALID_EVIDENCE`, and all other statuses.
-  - Added `--allow-diagnostic-pass` (default `False`) so diagnostic workflows can opt into exit `0` on `DIAGNOSTIC_PASS` while preserving `"status": "DIAGNOSTIC_PASS"` unchanged in the JSON report; failure, error, and invalid-evidence statuses still exit `1`.
-  - Added mocked unit coverage for all status/flag combinations and end-to-end subprocess CLI coverage in `tests/test_project_runner.py`.
+  - Added `--allow-diagnostic-pass` (default `False`, `allow_abbrev=False` so truncated flags are rejected) so diagnostic workflows can opt into exit `0` on `DIAGNOSTIC_PASS` while preserving `"status": "DIAGNOSTIC_PASS"` unchanged in the JSON report; failure, error, invalid-evidence, and argument-parsing errors all exit `1` (reserving exit `2` strictly for `DIAGNOSTIC_PASS`).
+  - Added mocked unit coverage for all status/flag combinations, usage/abbreviation rejection, and end-to-end subprocess CLI coverage in `tests/test_project_runner.py`.
 
 ### Changed
 - **Release version `0.0.2` (`#3098`):**
